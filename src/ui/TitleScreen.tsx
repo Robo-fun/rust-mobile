@@ -6,6 +6,9 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 interface TitleScreenProps {
   hasSave: boolean;
   defaultConfig: WorldConfig;
+  loadingAssets?: boolean;
+  loadingProgress?: number;
+  loadingLabel?: string;
   onContinue: () => void;
   onNewGame: (config: WorldConfig) => void;
 }
@@ -26,6 +29,9 @@ const DAYS: Array<{ id: DayLengthPreset; label: string }> = [
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   hasSave,
   defaultConfig,
+  loadingAssets = false,
+  loadingProgress = 100,
+  loadingLabel = '',
   onContinue,
   onNewGame,
 }) => {
@@ -138,6 +144,21 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               ×{config.gatherRate} · {config.seed}
             </span>
           </button>
+
+          {loadingAssets && (
+            <div className="rounded-sm border border-[#d9822b]/35 bg-[#181613]/92 px-3.5 py-2.5 shadow-lg">
+              <div className="mb-1.5 flex items-center justify-between text-[11px] font-bold tracking-wider uppercase">
+                <span className="text-[#d6c6ae]">Загрузка 3D-моделей{loadingLabel ? `: ${loadingLabel}` : ''}</span>
+                <span className="font-mono-num text-[#d9822b]">{Math.max(0, Math.min(100, loadingProgress))}%</span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#2a251f]">
+                <div
+                  className="h-full bg-[#cd412b] transition-all duration-150 ease-out"
+                  style={{ width: `${Math.max(2, Math.min(100, loadingProgress))}%` }}
+                />
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Collapsible World Settings Drawer */}

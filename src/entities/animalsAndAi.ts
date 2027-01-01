@@ -8,6 +8,10 @@ import {
 import { createBuildingPiece, recalculateStability } from '../systems/building';
 import { createRng } from '../world/noise';
 import { findBeachSpawn, getBiomeAt, getGridLabel, getTerrainHeight, MonumentSite } from '../world/terrainMath';
+import {
+  cloneNormalizedModel,
+  ModelAnimator,
+} from '../engine/assetLoader';
 import { AnimalKind, AnimalRig, buildAnimalRig } from './animalRig';
 import { buildHumanoidMesh } from './proceduralModels';
 
@@ -16,6 +20,8 @@ export interface AnimalEntity {
   kind: AnimalKind;
   mesh: THREE.Group;
   rig: AnimalRig;
+  animator?: ModelAnimator;
+  isGlbModel?: boolean;
   x: number;
   y: number;
   z: number;
@@ -41,6 +47,8 @@ export interface BotEntity {
   name: string;
   role: 'scientist' | 'survivor';
   mesh: THREE.Group;
+  animator?: ModelAnimator;
+  isGlbModel?: boolean;
   x: number;
   y: number;
   z: number;
@@ -53,6 +61,123 @@ export interface BotEntity {
   fireCooldown: number;
   alive: boolean;
   respawnAt: number;
+}
+
+function makeMinimalRigWrapper(kind: AnimalKind, root: THREE.Group): AnimalRig {
+  const dummy = new THREE.Group();
+  return {
+    kind,
+    root,
+    bodyPivot: dummy,
+    chestPivot: dummy,
+    neckPivot: dummy,
+    headPivot: dummy,
+    jawPivot: dummy,
+    earL: dummy,
+    earR: dummy,
+    tailPivot: dummy,
+    limbs: [],
+    wings: [],
+    baseBodyY: 0,
+    baseChestScale: new THREE.Vector3(1, 1, 1),
+    stats: { parts: 1, joints: 0 },
+  };
+}
+
+function tryBuildGlbAnimal(kind: AnimalKind): { mesh: THREE.Group; rig: AnimalRig; animator?: ModelAnimator } | null {
+  if (kind === 'bear') {
+    const built = cloneNormalizedModel('bear', {
+      targetHeight: 1.65,
+      yawOffset: 0,
+      alignFloor: true,
+      centerXZ: true,
+      castShadow: true,
+      receiveShadow: true,
+    });
+    if (!built) return null;
+    const root = new THREE.Group();
+    root.add(built.group);
+    root.userData.glbInner = built.group;
+    return { mesh: root, rig: makeMinimalRigWrapper(kind, root) };
+  }
+  if (kind === 'wolf') {
+    const built = cloneNormalizedModel('wolf', {
+      targetHeight: 1.05,
+      yawOffset: 0,
+      alignFloor: true,
+      centerXZ: true,
+      castShadow: true,
+      receiveShadow: true,
+      disableSkinnedCulling: true,
+    });
+    if (!built) return null;
+    const root = new THREE.Group();
+    root.add(built.group);
+    const animator = built.clips.length > 0 ? new ModelAnimator(built.group, built.clips, 'idle') : undefined;
+    return { mesh: root, rig: makeMinimalRigWrapper(kind, root), animator };
+  }
+  return null;
+}
+
+function tryBuildGlbHumanoid(isScientist: boolean, shirtColor: number): { mesh: THREE.Group; animator?: ModelAnimator } | null {
+  const built = cloneNormalizedModel('man', {
+    targetHeight: 1.82,
+    yawOffset: 0,
+    alignFloor: true,
+    centerXZ: true,
+    castShadow: true,
+    receiveShadow: true,
+    cloneMaterials: true,
+    disableSkinnedCulling: true,
+  });
+  if (!built) return null;
+
+  // Preserve clean GLB shading while clearly differentiating Scientists vs Survivors
+  built.group.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.material) return;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const m of mats) {
+      const std = m as THREE.MeshStandardMaterial;
+      if (!std.isMeshStandardMaterial) continue;
+      if (isScientist) {
+        if (/shirt/i.test(std.name)) std.color.setHex(0x226296);
+        else if (/pants/i.test(std.name)) std.color.setHex(0x194870);
+        else if (/skin/i.test(std.name)) std.color.setHex(0x1c2126);
+      } else if (/shirt/i.test(std.name)) {
+        std.color.setHex(shirtColor);
+      }
+    }
+  });
+
+  if (isScientist) {
+    // High-visibility cyan hazmat visor & air tank attached at head/torso height
+    const visor = new THREE.Mesh(
+      new THREE.BoxGeometry(0.24, 0.11, 0.08),
+      new THREE.MeshBasicMaterial({ color: 0x5be3ff })
+    );
+    visor.position.set(0, 1.59, 0.14);
+    built.group.add(visor);
+    const tank = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.09, 0.09, 0.42, 7),
+      new THREE.MeshStandardMaterial({ color: 0xd9a82b, roughness: 0.45 })
+    );
+    tank.position.set(0, 1.18, -0.2);
+    built.group.add(tank);
+  }
+
+  // Subtle weapon silhouette in right hand area so ranged bots read clearly
+  const gun = new THREE.Mesh(
+    new THREE.BoxGeometry(0.07, 0.12, 0.68),
+    new THREE.MeshStandardMaterial({ color: 0x2c3035, roughness: 0.35, metalness: 0.8 })
+  );
+  gun.position.set(0.26, 1.16, 0.36);
+  built.group.add(gun);
+
+  const root = new THREE.Group();
+  root.add(built.group);
+  const animator = built.clips.length > 0 ? new ModelAnimator(built.group, built.clips, 'idle') : undefined;
+  return { mesh: root, animator };
 }
 
 export function spawnAnimals(seed: number, sites: MonumentSite[]): AnimalEntity[] {
@@ -94,17 +219,24 @@ export function spawnAnimals(seed: number, sites: MonumentSite[]): AnimalEntity[
         break;
       }
       if (!found) continue;
-      const rig = buildAnimalRig(kind);
-      const mesh = rig.root;
+      const glb = tryBuildGlbAnimal(kind);
+      const rig = glb ? glb.rig : buildAnimalRig(kind);
+      const mesh = glb ? glb.mesh : rig.root;
       mesh.position.set(x, y, z);
       mesh.userData.entityType = 'animal';
       mesh.userData.entityId = `ani_${id}`;
       mesh.userData.rig = rig;
+      mesh.traverse((c) => {
+        c.userData.entityType = 'animal';
+        c.userData.entityId = `ani_${id}`;
+      });
       list.push({
         id: `ani_${id}`,
         kind,
         mesh,
         rig,
+        animator: glb?.animator,
+        isGlbModel: Boolean(glb),
         x, y, z,
         yaw: rng() * Math.PI * 2,
         hp: hps[kind],
@@ -145,15 +277,22 @@ export function spawnBots(
       const x = m.x + Math.cos(a) * patrolDist;
       const z = m.z + Math.sin(a) * patrolDist;
       const y = getTerrainHeight(x, z, seed, sites);
-      const mesh = buildHumanoidMesh(true);
+      const glb = tryBuildGlbHumanoid(true, 0x226296);
+      const mesh = glb ? glb.mesh : buildHumanoidMesh(true);
       mesh.position.set(x, y, z);
       mesh.userData.entityType = 'bot';
       mesh.userData.entityId = `sci_${idx}`;
+      mesh.traverse((c) => {
+        c.userData.entityType = 'bot';
+        c.userData.entityId = `sci_${idx}`;
+      });
       bots.push({
         id: `sci_${idx}`,
         name: 'Учёный',
         role: 'scientist',
         mesh,
+        animator: glb?.animator,
+        isGlbModel: Boolean(glb),
         x, y, z, yaw: a,
         hp: 140, maxHp: 140,
         homeX: m.x, homeZ: m.z,
@@ -186,15 +325,23 @@ export function spawnBots(
       y = ty;
       break;
     }
-    const mesh = buildHumanoidMesh(false, shirts[i % shirts.length]);
+    const shirt = shirts[i % shirts.length];
+    const glb = tryBuildGlbHumanoid(false, shirt);
+    const mesh = glb ? glb.mesh : buildHumanoidMesh(false, shirt);
     mesh.position.set(x, y, z);
     mesh.userData.entityType = 'bot';
     mesh.userData.entityId = `bot_${idx}`;
+    mesh.traverse((c) => {
+      c.userData.entityType = 'bot';
+      c.userData.entityId = `bot_${idx}`;
+    });
     bots.push({
       id: `bot_${idx}`,
       name: `${names[i % names.length]} #${i + 1}`,
       role: 'survivor',
       mesh,
+      animator: glb?.animator,
+      isGlbModel: Boolean(glb),
       x, y, z, yaw: rng() * Math.PI * 2,
       hp: 100, maxHp: 100,
       homeX: x, homeZ: z,

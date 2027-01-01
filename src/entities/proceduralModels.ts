@@ -3,6 +3,7 @@ import { getItem } from '../items/itemDb';
 import { BuildingMaterialTier, BuildingPieceType, DeployableType } from '../types/game';
 import { ProceduralTexturePack } from '../world/textures';
 
+import { cloneNormalizedModel } from '../engine/assetLoader';
 import { AnimalKind, buildAnimalRig } from './animalRig';
 import { buildViewModelRig } from './viewModelRig';
 
@@ -257,17 +258,37 @@ export function buildDeployableMesh(
       break;
     }
     case 'box_small': {
-      const b = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.55, 0.65), woodMat);
-      b.position.y = 0.275;
-      b.castShadow = true;
-      g.add(b);
+      const glb = cloneNormalizedModel('crate_wood', {
+        fitSize: [1.0, 0.58, 0.65],
+        alignFloor: true,
+        centerXZ: true,
+        cloneMaterials: true,
+      });
+      if (glb) {
+        g.add(glb.group);
+      } else {
+        const b = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.55, 0.65), woodMat);
+        b.position.y = 0.275;
+        b.castShadow = true;
+        g.add(b);
+      }
       break;
     }
     case 'box_large': {
-      const b = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.68, 0.85), woodMat);
-      b.position.y = 0.34;
-      b.castShadow = true;
-      g.add(b);
+      const glb = cloneNormalizedModel('crate_loot', {
+        fitSize: [1.55, 0.72, 0.85],
+        alignFloor: true,
+        centerXZ: true,
+        cloneMaterials: true,
+      });
+      if (glb) {
+        g.add(glb.group);
+      } else {
+        const b = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.68, 0.85), woodMat);
+        b.position.y = 0.34;
+        b.castShadow = true;
+        g.add(b);
+      }
       break;
     }
     case 'furnace':
@@ -290,13 +311,23 @@ export function buildDeployableMesh(
       break;
     }
     case 'campfire': {
-      const logGeo = new THREE.CylinderGeometry(0.08, 0.08, 1.0, 6);
-      for (let i = 0; i < 4; i++) {
-        const l = new THREE.Mesh(logGeo, woodMat);
-        l.position.y = 0.1;
-        l.rotation.z = Math.PI / 2;
-        l.rotation.y = (i * Math.PI) / 4;
-        g.add(l);
+      const glb = cloneNormalizedModel('fire_pit', {
+        targetMaxXZ: 1.15,
+        alignFloor: true,
+        centerXZ: true,
+        cloneMaterials: true,
+      });
+      if (glb) {
+        g.add(glb.group);
+      } else {
+        const logGeo = new THREE.CylinderGeometry(0.08, 0.08, 1.0, 6);
+        for (let i = 0; i < 4; i++) {
+          const l = new THREE.Mesh(logGeo, woodMat);
+          l.position.y = 0.1;
+          l.rotation.z = Math.PI / 2;
+          l.rotation.y = (i * Math.PI) / 4;
+          g.add(l);
+        }
       }
       const flame = new THREE.Mesh(
         new THREE.ConeGeometry(0.28, 0.65, 6),
@@ -329,20 +360,33 @@ export function buildDeployableMesh(
     case 'workbench_3':
     case 'research_table':
     case 'repair_bench': {
-      const topColor =
-        type === 'workbench_3' ? 0xb84c35 : type === 'workbench_2' ? 0x4d6b8a : type === 'research_table' ? 0x3b7ca6 : 0x8f6236;
-      const top = new THREE.Mesh(
-        new THREE.BoxGeometry(1.75, 0.14, 0.9),
-        new THREE.MeshStandardMaterial({ color: topColor, roughness: 0.65, metalness: type.includes('workbench_3') ? 0.45 : 0.15 })
-      );
-      top.position.y = 0.88;
-      top.castShadow = true;
-      g.add(top);
-      for (const lx of [-0.75, 0.75]) {
-        for (const lz of [-0.35, 0.35]) {
-          const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.85, 0.12), darkMat);
-          leg.position.set(lx, 0.425, lz);
-          g.add(leg);
+      const tint =
+        type === 'workbench_3' ? 0xd97360 : type === 'workbench_2' ? 0x7ca2c9 : type === 'research_table' ? 0x62b0de : undefined;
+      const glb = cloneNormalizedModel('table', {
+        fitSize: [1.75, 0.9, 0.95],
+        alignFloor: true,
+        centerXZ: true,
+        cloneMaterials: true,
+        tintHex: tint,
+      });
+      if (glb) {
+        g.add(glb.group);
+      } else {
+        const topColor =
+          type === 'workbench_3' ? 0xb84c35 : type === 'workbench_2' ? 0x4d6b8a : type === 'research_table' ? 0x3b7ca6 : 0x8f6236;
+        const top = new THREE.Mesh(
+          new THREE.BoxGeometry(1.75, 0.14, 0.9),
+          new THREE.MeshStandardMaterial({ color: topColor, roughness: 0.65, metalness: type.includes('workbench_3') ? 0.45 : 0.15 })
+        );
+        top.position.y = 0.88;
+        top.castShadow = true;
+        g.add(top);
+        for (const lx of [-0.75, 0.75]) {
+          for (const lz of [-0.35, 0.35]) {
+            const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.85, 0.12), darkMat);
+            leg.position.set(lx, 0.425, lz);
+            g.add(leg);
+          }
         }
       }
       break;
@@ -415,34 +459,71 @@ export function buildDeployableMesh(
     case 'loot_crate':
     case 'food_crate': {
       const w = type === 'airdrop_crate' ? 1.55 : type === 'locked_crate' ? 1.38 : type === 'military_crate' ? 1.18 : 0.96;
-      const h = type === 'airdrop_crate' ? 1.18 : type === 'locked_crate' ? 0.92 : type === 'military_crate' ? 0.56 : 0.68;
-      const d = type === 'airdrop_crate' ? 1.25 : type === 'locked_crate' ? 0.95 : type === 'military_crate' ? 0.66 : 0.78;
-      const texMap =
-        type === 'military_crate' ? tex.crateMilitaryColor :
-        type === 'elite_crate' || type === 'locked_crate' ? tex.crateEliteColor :
-        type === 'food_crate' ? tex.crateFoodColor :
-        tex.crateColor;
-      const tint = type === 'airdrop_crate' ? 0x5c8fb8 : type === 'heli_crate' ? 0x454e57 : 0xffffff;
-      const body = new THREE.Mesh(
-        new THREE.BoxGeometry(w, h, d),
-        new THREE.MeshStandardMaterial({
-          map: texMap,
-          color: tint,
-          roughness: type.includes('military') || type.includes('elite') || type === 'heli_crate' ? 0.52 : 0.8,
-          metalness: type.includes('elite') || type === 'heli_crate' || type === 'locked_crate' ? 0.55 : 0.14,
-        })
-      );
-      body.position.y = h / 2;
-      body.castShadow = true;
-      g.add(body);
-      // Raised lid rim + metal corner straps/latches
-      const lid = new THREE.Mesh(new THREE.BoxGeometry(w + 0.05, 0.09, d + 0.05), darkMat);
-      lid.position.y = h + 0.01;
-      g.add(lid);
-      for (const sx of [-w * 0.34, w * 0.34]) {
-        const latch = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, d + 0.06), metalMat);
-        latch.position.set(sx, h * 0.78, 0);
-        g.add(latch);
+      const h = type === 'airdrop_crate' ? 1.18 : type === 'locked_crate' ? 0.92 : type === 'military_crate' ? 0.62 : 0.74;
+      const d = type === 'airdrop_crate' ? 1.25 : type === 'locked_crate' ? 0.95 : type === 'military_crate' ? 0.72 : 0.82;
+      const glbKey =
+        type === 'military_crate' || type === 'elite_crate' || type === 'locked_crate' || type === 'heli_crate'
+          ? 'crate_mil'
+          : type === 'food_crate'
+          ? 'crate_loot'
+          : 'crate_wood';
+      const tint =
+        type === 'military_crate'
+          ? 0x708c62
+          : type === 'elite_crate' || type === 'locked_crate'
+          ? 0xd4a44a
+          : type === 'airdrop_crate'
+          ? 0x6ea0cf
+          : type === 'heli_crate'
+          ? 0x636e78
+          : type === 'food_crate'
+          ? 0xb8cf8a
+          : undefined;
+      const glb = cloneNormalizedModel(glbKey, {
+        fitSize: [w, h, d],
+        alignFloor: true,
+        centerXZ: true,
+        cloneMaterials: true,
+        tintHex: tint,
+      });
+      if (glb) {
+        g.add(glb.group);
+        // Subtle glowing beacon trim for elite / airdrop / locked crates so they read from afar
+        if (type === 'elite_crate' || type === 'locked_crate' || type === 'airdrop_crate') {
+          const trim = new THREE.Mesh(
+            new THREE.BoxGeometry(w + 0.04, 0.07, d + 0.04),
+            new THREE.MeshBasicMaterial({ color: type === 'airdrop_crate' ? 0x56b4ff : 0xffc83d })
+          );
+          trim.position.y = h + 0.03;
+          g.add(trim);
+        }
+      } else {
+        const texMap =
+          type === 'military_crate' ? tex.crateMilitaryColor :
+          type === 'elite_crate' || type === 'locked_crate' ? tex.crateEliteColor :
+          type === 'food_crate' ? tex.crateFoodColor :
+          tex.crateColor;
+        const bodyTint = type === 'airdrop_crate' ? 0x5c8fb8 : type === 'heli_crate' ? 0x454e57 : 0xffffff;
+        const body = new THREE.Mesh(
+          new THREE.BoxGeometry(w, h, d),
+          new THREE.MeshStandardMaterial({
+            map: texMap,
+            color: bodyTint,
+            roughness: type.includes('military') || type.includes('elite') || type === 'heli_crate' ? 0.52 : 0.8,
+            metalness: type.includes('elite') || type === 'heli_crate' || type === 'locked_crate' ? 0.55 : 0.14,
+          })
+        );
+        body.position.y = h / 2;
+        body.castShadow = true;
+        g.add(body);
+        const lid = new THREE.Mesh(new THREE.BoxGeometry(w + 0.05, 0.09, d + 0.05), darkMat);
+        lid.position.y = h + 0.01;
+        g.add(lid);
+        for (const sx of [-w * 0.34, w * 0.34]) {
+          const latch = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, d + 0.06), metalMat);
+          latch.position.set(sx, h * 0.78, 0);
+          g.add(latch);
+        }
       }
       break;
     }

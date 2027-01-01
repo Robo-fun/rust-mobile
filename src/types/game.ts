@@ -501,6 +501,10 @@ export interface HudSnapshot {
   activeWeaponRecoil: number;
   wireSourceId: string | null;
   salvageCount?: number;
+  loadingAssets?: boolean;
+  loadingProgress?: number;
+  loadingLabel?: string;
+  contextLost?: boolean;
 }
 
 export interface SaveData {

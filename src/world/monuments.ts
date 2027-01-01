@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { cloneNormalizedModel } from '../engine/assetLoader';
 import { DeployableState, MonumentInfo } from '../types/game';
 import { ProceduralTexturePack } from './textures';
 
@@ -314,30 +315,46 @@ export function buildMonuments(
         mg.add(nozzle);
       }
 
-      // Clean low-poly rusted car wreck parked on side apron
-      const wreck = new THREE.Group();
-      wreck.position.set(11.6, 0.12, 8.2);
-      wreck.rotation.y = -0.58;
-      const carBody = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.76, 4.3), lpRustA);
-      carBody.position.y = 0.62;
-      carBody.castShadow = true;
-      wreck.add(carBody);
-      const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.66, 2.0), lpRustB);
-      cabin.position.set(0, 1.32, -0.25);
-      cabin.castShadow = true;
-      wreck.add(cabin);
-      const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.44, 0.08), lpGlass);
-      windshield.position.set(0, 1.28, 0.76);
-      windshield.rotation.x = -0.26;
-      wreck.add(windshield);
-      for (const wx of [-1.02, 1.02]) {
-        for (const wz of [-1.28, 1.28]) {
-          const wh = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.28, 7).rotateZ(Math.PI / 2), lpSteelDark);
-          wh.position.set(wx, 0.4, wz);
-          wreck.add(wh);
+      // Rusted car wreck parked on side apron (GLB with procedural fallback)
+      const carGlb = cloneNormalizedModel('broken_car', {
+        targetMaxXZ: 4.6,
+        alignFloor: true,
+        centerXZ: true,
+        castShadow: true,
+        receiveShadow: true,
+        cloneMaterials: true,
+      });
+      if (carGlb) {
+        carGlb.group.position.set(11.6, 0.12, 8.2);
+        carGlb.group.rotation.y = -0.58;
+        mg.add(carGlb.group);
+        carGlb.group.updateMatrixWorld(true);
+        colliders.push(new THREE.Box3().setFromObject(carGlb.group));
+      } else {
+        const wreck = new THREE.Group();
+        wreck.position.set(11.6, 0.12, 8.2);
+        wreck.rotation.y = -0.58;
+        const carBody = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.76, 4.3), lpRustA);
+        carBody.position.y = 0.62;
+        carBody.castShadow = true;
+        wreck.add(carBody);
+        const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.66, 2.0), lpRustB);
+        cabin.position.set(0, 1.32, -0.25);
+        cabin.castShadow = true;
+        wreck.add(cabin);
+        const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.44, 0.08), lpGlass);
+        windshield.position.set(0, 1.28, 0.76);
+        windshield.rotation.x = -0.26;
+        wreck.add(windshield);
+        for (const wx of [-1.02, 1.02]) {
+          for (const wz of [-1.28, 1.28]) {
+            const wh = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.28, 7).rotateZ(Math.PI / 2), lpSteelDark);
+            wh.position.set(wx, 0.4, wz);
+            wreck.add(wh);
+          }
         }
+        mg.add(wreck);
       }
-      mg.add(wreck);
 
       // Convenience Store building behind canopy (clean low-poly stucco + trim + framed windows!)
       addBox(mg, 16.4, 0.26, 8.8, 0, 0, -9.4, lpConcrete, false);
@@ -884,12 +901,45 @@ export function buildMonuments(
     } else if (m.type === 'launch_site') {
       // Water Treatment / Military Base: checkpoint, hangar, concrete tanks, pipes, towers, red door, refinery
       addBox(mg, 62, 0.35, 56, 0, -0.1, 0, asphaltMat, false);
-      // Perimeter concrete walls with wide south checkpoint entrance
-      addBox(mg, 62, 3.8, 0.8, 0, 0, -27.5, concreteMat, true);
-      addBox(mg, 0.8, 3.8, 56, -30.5, 0, 0, concreteMat, true);
-      addBox(mg, 0.8, 3.8, 56, 30.5, 0, 0, concreteMat, true);
-      addBox(mg, 22, 3.8, 0.8, -19.5, 0, 27.5, concreteMat, true);
-      addBox(mg, 22, 3.8, 0.8, 19.5, 0, 27.5, concreteMat, true);
+      // Perimeter walls with wide south checkpoint entrance (GLB Stone Wall accent + collider)
+      const addWallRun = (w: number, h: number, d: number, lx: number, lz: number, rotY = 0) => {
+        const segLen = Math.max(w, d);
+        const segCount = Math.max(1, Math.round(segLen / 11));
+        const step = segLen / segCount;
+        let placedAny = false;
+        for (let i = 0; i < segCount; i++) {
+          const offset = -segLen / 2 + step * (i + 0.5);
+          const wx = rotY === 0 ? lx + offset : lx;
+          const wz = rotY === 0 ? lz : lz + offset;
+          const sw = cloneNormalizedModel('stone_wall', {
+            fitSize: [step + 0.15, h, Math.min(w, d) + 0.35],
+            alignFloor: true,
+            centerXZ: true,
+            castShadow: true,
+            receiveShadow: true,
+            cloneMaterials: true,
+          });
+          if (!sw) break;
+          placedAny = true;
+          sw.group.position.set(wx, 0, wz);
+          sw.group.rotation.y = rotY;
+          mg.add(sw.group);
+        }
+        if (placedAny) {
+          const colMesh = new THREE.Box3(
+            new THREE.Vector3(m.x + lx - w / 2, m.y, m.z + lz - d / 2),
+            new THREE.Vector3(m.x + lx + w / 2, m.y + h, m.z + lz + d / 2)
+          );
+          colliders.push(colMesh);
+        } else {
+          addBox(mg, w, h, d, lx, 0, lz, concreteMat, true);
+        }
+      };
+      addWallRun(62, 3.8, 0.8, 0, -27.5, 0);
+      addWallRun(0.8, 3.8, 56, -30.5, 0, Math.PI / 2);
+      addWallRun(0.8, 3.8, 56, 30.5, 0, Math.PI / 2);
+      addWallRun(22, 3.8, 0.8, -19.5, 27.5, 0);
+      addWallRun(22, 3.8, 0.8, 19.5, 27.5, 0);
       // Checkpoint guard booth & barrier arm
       addBox(mg, 3.2, 3.1, 3.2, -7.5, 0, 25.0, concreteMat, true);
       addBox(mg, 9.5, 0.22, 0.22, -1.2, 1.35, 27.2, yellowMat, false);
@@ -951,16 +1001,34 @@ export function buildMonuments(
     } else if (m.type === 'harbor') {
       // Concrete coastal pier + colorful shipping containers + crane + docked boat + warehouse
       addBox(mg, 46, 0.6, 36, 0, -0.1, 0, concreteMat, false);
-      // Stacked corrugated shipping containers
-      const addContainer = (lx: number, ly: number, lz: number, mat: THREE.Material, rotY = 0) => {
-        addBox(mg, 6.2, 2.6, 2.5, lx, ly, lz, mat, true, rotY);
+      // Stacked corrugated shipping containers (GLB with procedural fallback)
+      const addContainer = (lx: number, ly: number, lz: number, mat: THREE.Material, tintHex: number, rotY = 0) => {
+        const contGlb = cloneNormalizedModel('shipping_container', {
+          fitSize: [6.2, 2.6, 2.5],
+          yawOffset: Math.PI / 2,
+          alignFloor: true,
+          centerXZ: true,
+          castShadow: true,
+          receiveShadow: true,
+          cloneMaterials: true,
+          tintHex,
+        });
+        if (contGlb) {
+          contGlb.group.position.set(lx, ly, lz);
+          contGlb.group.rotation.y = rotY;
+          mg.add(contGlb.group);
+          contGlb.group.updateMatrixWorld(true);
+          colliders.push(new THREE.Box3().setFromObject(contGlb.group));
+        } else {
+          addBox(mg, 6.2, 2.6, 2.5, lx, ly, lz, mat, true, rotY);
+        }
       };
-      addContainer(-12, 0.5, -8, containerBlue);
-      addContainer(-12, 3.1, -8, containerOrange);
-      addContainer(-4.5, 0.5, -8, containerRed);
-      addContainer(-12, 0.5, -4.5, containerGreen);
-      addContainer(12, 0.5, -9, containerOrange, Math.PI / 2);
-      addContainer(15.2, 0.5, -9, containerBlue, Math.PI / 2);
+      addContainer(-12, 0.5, -8, containerBlue, 0x5c96bd);
+      addContainer(-12, 3.1, -8, containerOrange, 0xe09652);
+      addContainer(-4.5, 0.5, -8, containerRed, 0xc96455);
+      addContainer(-12, 0.5, -4.5, containerGreen, 0x6ea172);
+      addContainer(12, 0.5, -9, containerOrange, 0xe09652, Math.PI / 2);
+      addContainer(15.2, 0.5, -9, containerBlue, 0x5c96bd, Math.PI / 2);
 
       // Harbor tower crane
       addBox(mg, 2.2, 18, 2.2, 2, 0.4, -10, yellowMat, true);

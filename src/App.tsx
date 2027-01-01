@@ -152,6 +152,9 @@ function RustMobileApp() {
         <TitleScreen
           hasSave={snap.hasSave}
           defaultConfig={snap.worldConfig ?? INITIAL_WORLD_CONFIG}
+          loadingAssets={snap.loadingAssets}
+          loadingProgress={snap.loadingProgress}
+          loadingLabel={snap.loadingLabel}
           onContinue={() => {
             setModal('none');
             engineRef.current?.continueGame();
@@ -161,6 +164,16 @@ function RustMobileApp() {
             engineRef.current?.startNewGame(cfg);
           }}
         />
+      )}
+
+      {/* WebGL context recovery notice (mobile Chrome Android safety) */}
+      {snap?.contextLost && (
+        <div className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 text-center">
+          <div className="rounded-sm border border-[#d9822b]/60 bg-[#181613] px-5 py-4 text-sm text-[#ede6da] shadow-2xl">
+            <div className="font-bold tracking-wider text-[#d9822b] uppercase">Восстановление графики…</div>
+            <div className="mt-1 text-xs text-[#a8a095]">WebGL-контекст временно приостановлен системой.</div>
+          </div>
+        </div>
       )}
 
       {/* Active Gameplay HUD */}

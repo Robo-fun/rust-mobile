@@ -24,6 +24,12 @@ import {
   updateViewModelRig,
   type ViewModelRig,
 } from '../entities/viewModelRig';
+import {
+  tryBuildGlbViewModel,
+  updateGlbViewModel,
+  type GlbViewModelRig,
+} from '../entities/glbViewModel';
+import { cloneNormalizedModel, preloadGameAssets } from './assetLoader';
 import { getDefaultBlueprints, getItem } from '../items/itemDb';
 import { getRecipeById } from '../items/recipes';
 import { TECH_TREE_NODES } from '../items/techTree';
@@ -229,6 +235,11 @@ export class RustGameEngine {
   private viewModelGroup = new THREE.Group();
   private viewModelItemId: string | null = null;
   private viewModelRig: ViewModelRig | null = null;
+  private glbViewModel: GlbViewModelRig | null = null;
+  private loadingAssets = true;
+  private loadingProgress = 0;
+  private loadingLabel = '';
+  private documentHidden = false;
   private vmAnimState = createViewModelAnimState();
   private vmHemiLight!: THREE.HemisphereLight;
   private vmKeyLight!: THREE.DirectionalLight;
@@ -391,7 +402,7 @@ export class RustGameEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.0;
-    const initDprCap = this.isMobileDevice ? 1.5 : 2;
+    const initDprCap = 1.5;
     this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, initDprCap));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.settings.shadows;
     this.renderer.shadowMap.autoUpdate = false;
@@ -519,8 +530,24 @@ export class RustGameEngine {
       this.particles.push({ mesh: m, vel: new THREE.Vector3(), life: 0, maxLife: 0.4, active: false });
     }
 
-    // Build initial preview world for title screen flyover
+    // Build initial preview world immediately (procedural fallback) so screen is never blank
     this.generateWorld(this.worldConfig.seed, false);
+
+    // Preload curated GLB assets once with % progress bar and upgrade visuals seamlessly when ready
+    preloadGameAssets((progress) => {
+      if (this.disposed) return;
+      this.loadingProgress = progress.percent;
+      this.loadingLabel = progress.currentKey ?? '';
+      this.loadingAssets = progress.percent < 100;
+      this.emitHud();
+    }).then(() => {
+      if (this.disposed) return;
+      this.loadingAssets = false;
+      this.loadingProgress = 100;
+      this.loadingLabel = '';
+      this.refreshVisualsAfterAssetsLoad();
+      this.emitHud();
+    });
 
     // Check existing save asynchronously
     loadWorld().then((saved) => {
@@ -551,6 +578,30 @@ export class RustGameEngine {
 
     this.lastTime = performance.now();
     this.scheduleNextTick();
+  }
+
+  private refreshVisualsAfterAssetsLoad(): void {
+    if (this.phase === 'title') {
+      this.generateWorld(this.worldConfig.seed, false);
+      return;
+    }
+    // If already playing, preserve player state/buildings/inventory while upgrading animals, bots, deployables & viewmodel
+    this.disposeEntityAnimators();
+    this.clearGroup(this.entityGroup, true);
+    this.animals = spawnAnimals(this.worldConfig.seed, this.sites);
+    for (const a of this.animals) this.entityGroup.add(a.mesh);
+    this.bots = spawnBots(this.worldConfig.seed, this.sites, this.monuments, this.worldConfig.botCount);
+    for (const b of this.bots) this.entityGroup.add(b.mesh);
+
+    // Refresh current viewmodel immediately with GLB weapon/tool if matched
+    this.viewModelItemId = null;
+    this.rebuildViewModel();
+    this.renderer.shadowMap.needsUpdate = true;
+  }
+
+  private disposeEntityAnimators(): void {
+    for (const a of this.animals) a.animator?.dispose();
+    for (const b of this.bots) b.animator?.dispose();
   }
 
   private getBuildingGeo(type: BuildingPieceType): THREE.BufferGeometry {
@@ -617,7 +668,9 @@ export class RustGameEngine {
 
   private scheduleNextTick(): void {
     if (this.disposed) return;
-    if (this.phase === 'playing' && this.menuOpen) {
+    if (this.documentHidden || this.contextLost) {
+      this.frameId = window.setTimeout(() => this.tick(), 250);
+    } else if (this.phase === 'playing' && this.menuOpen) {
       // Keep simulation alive on a lightweight JS timer while WebGL GPU is completely paused
       this.frameId = window.setTimeout(() => this.tick(), 150);
     } else if (this.isSoftwareGl) {
@@ -670,6 +723,7 @@ export class RustGameEngine {
       this.disposeObjectResources(this.monumentGroup, false, false);
       this.monumentGroup = null;
     }
+    this.disposeEntityAnimators();
     this.clearGroup(this.buildingGroup, false); // uses shared buildingGeos & buildingMats
     this.clearGroup(this.deployableGroup, true);
     this.clearGroup(this.entityGroup, true);
@@ -962,7 +1016,7 @@ export class RustGameEngine {
 
   private applySettings(): void {
     this.sound.setSettings(this.settings.masterVolume, this.settings.muted);
-    const maxDpr = this.isMobileDevice ? 1.5 : 2;
+    const maxDpr = 1.5;
     const pr = this.isSoftwareGl
       ? 1
       : this.settings.graphics === 'high'
@@ -978,6 +1032,41 @@ export class RustGameEngine {
     this.camera.updateProjectionMatrix();
   }
 
+  private syncWoodGlbAccent(mesh: THREE.Mesh, b: BuildingPieceState): void {
+    // Remove any existing wood GLB accent first
+    for (let i = mesh.children.length - 1; i >= 0; i--) {
+      if (mesh.children[i].userData.isWoodGlbAccent) {
+        const old = mesh.children[i];
+        mesh.remove(old);
+        this.disposeObjectResources(old, false, false);
+      }
+    }
+    if (b.tier !== 'wood') return;
+    if (b.type !== 'wall_frame' && b.type !== 'wall_doorway') return;
+    const key = b.type === 'wall_doorway' ? 'wood_doorway' : 'wood_frame';
+    const glb = cloneNormalizedModel(key, {
+      fitSize: b.type === 'wall_doorway' ? [3.02, 3.02, 0.3] : [3.0, 3.0, 0.3],
+      alignFloor: false,
+      centerXZ: true,
+      castShadow: true,
+      receiveShadow: true,
+      cloneMaterials: true,
+    });
+    if (!glb) return;
+    // Center vertically around wall midpoint (wall mesh is centered at y=1.5)
+    const box = new THREE.Box3().setFromObject(glb.group);
+    const center = new THREE.Vector3();
+    box.getCenter(center);
+    glb.group.position.y -= center.y;
+    glb.group.userData.isWoodGlbAccent = true;
+    glb.group.traverse((c) => {
+      c.userData.entityType = 'building';
+      c.userData.entityId = b.id;
+      c.userData.isWoodGlbAccent = true;
+    });
+    mesh.add(glb.group);
+  }
+
   // ===== BUILDING & DEPLOYABLES =====
   private addBuildingInternal(b: BuildingPieceState): void {
     this.buildings.push(b);
@@ -989,6 +1078,7 @@ export class RustGameEngine {
     mesh.receiveShadow = true;
     mesh.userData.entityType = 'building';
     mesh.userData.entityId = b.id;
+    this.syncWoodGlbAccent(mesh, b);
     this.buildingGroup.add(mesh);
     this.buildingMeshes.set(b.id, mesh);
   }
@@ -1851,7 +1941,10 @@ export class RustGameEngine {
       b.maxHp = BUILDING_TIER_MAX_HP[targetTier];
       b.hp = b.maxHp;
       const m = this.buildingMeshes.get(b.id);
-      if (m) m.material = this.buildingMats[targetTier];
+      if (m) {
+        m.material = this.buildingMats[targetTier];
+        this.syncWoodGlbAccent(m, b);
+      }
       this.sound.playBuild(true);
       this.spawnBurst(hit.point.x, hit.point.y, hit.point.z, 0xd9a441, 6);
     }
@@ -2253,6 +2346,7 @@ export class RustGameEngine {
     });
     if (bot.hp <= 0) {
       bot.alive = false;
+      bot.animator?.play('death', 0.1, 1);
       bot.mesh.visible = false;
       bot.respawnAt = Date.now() + 240000;
       this.hitstopTimer = 0.045;
@@ -2417,6 +2511,8 @@ export class RustGameEngine {
     const id = slot && slot.count > 0 ? slot.itemId : null;
     if (id === this.viewModelItemId) return;
     this.viewModelItemId = id;
+    this.glbViewModel?.animator?.dispose();
+    this.glbViewModel = null;
     this.viewModelRig = null;
     while (this.viewModelGroup.children.length > 0) {
       const child = this.viewModelGroup.children[0];
@@ -2425,6 +2521,14 @@ export class RustGameEngine {
     }
     if (!id) {
       this.viewModelGroup.visible = false;
+      return;
+    }
+    const glbRig = tryBuildGlbViewModel(id);
+    if (glbRig) {
+      this.glbViewModel = glbRig;
+      this.viewModelGroup.add(glbRig.root);
+      this.vmAnimState = createViewModelAnimState();
+      this.vmAnimState.posY = -0.22;
       return;
     }
     const rig = buildViewModelRig(id, this.texPack);
@@ -2437,6 +2541,11 @@ export class RustGameEngine {
   // ===== MAIN LOOP =====
   private tick(): void {
     if (this.disposed) return;
+    if (this.documentHidden || this.contextLost) {
+      this.lastTime = performance.now();
+      this.scheduleNextTick();
+      return;
+    }
     const now = performance.now();
     const rawDt = (now - this.lastTime) / 1000;
     this.lastTime = now;
@@ -2852,29 +2961,32 @@ export class RustGameEngine {
 
     const isPortrait = this.camera.aspect < 0.88;
     const horizSpeed = Math.hypot(this.vx, this.vz);
-    if (this.viewModelRig) {
-      updateViewModelRig(this.viewModelRig, this.vmAnimState, {
-        dt,
-        timeSec: this.simTimeSec,
-        moveSpeed: horizSpeed,
-        bobPhase: this.bobPhase,
-        isSprinting: this.isSprinting,
-        isAds: this.isAds,
-        isPortrait,
-        lookDeltaX: lookDx,
-        lookDeltaY: lookDy,
-        swingProgress: this.swingAnim,
-        swingActive: this.swingAnim > 0,
-        recoilImpulse: this.recoilAnim,
-        muzzleVisible: this.muzzleTimer > 0,
-        reloading: this.reloading,
-        reloadProgress: this.reloading ? 1 - Math.max(0, this.reloadTimer) / Math.max(0.1, this.reloadTotalDur) : 0,
-        equipProgress: this.equipAnim,
-        healActive: this.healAnimTimer > 0,
-        healProgress: this.healAnimTimer > 0 ? 1 - this.healAnimTimer / Math.max(0.1, this.healAnimDur) : 0,
-        hitstopActive: this.hitstopTimer > 0,
-        bowDraw: this.mouseFireHeld || this.mobileFireHeld ? 0.65 : 0,
-      });
+    const vmInput = {
+      dt,
+      timeSec: this.simTimeSec,
+      moveSpeed: horizSpeed,
+      bobPhase: this.bobPhase,
+      isSprinting: this.isSprinting,
+      isAds: this.isAds,
+      isPortrait,
+      lookDeltaX: lookDx,
+      lookDeltaY: lookDy,
+      swingProgress: this.swingAnim,
+      swingActive: this.swingAnim > 0,
+      recoilImpulse: this.recoilAnim,
+      muzzleVisible: this.muzzleTimer > 0,
+      reloading: this.reloading,
+      reloadProgress: this.reloading ? 1 - Math.max(0, this.reloadTimer) / Math.max(0.1, this.reloadTotalDur) : 0,
+      equipProgress: this.equipAnim,
+      healActive: this.healAnimTimer > 0,
+      healProgress: this.healAnimTimer > 0 ? 1 - this.healAnimTimer / Math.max(0.1, this.healAnimDur) : 0,
+      hitstopActive: this.hitstopTimer > 0,
+      bowDraw: this.mouseFireHeld || this.mobileFireHeld ? 0.65 : 0,
+    };
+    if (this.glbViewModel) {
+      updateGlbViewModel(this.glbViewModel, this.vmAnimState, vmInput);
+    } else if (this.viewModelRig) {
+      updateViewModelRig(this.viewModelRig, this.vmAnimState, vmInput);
     }
 
     // Dynamic organic warm torch flicker (world + viewmodel light synced)
@@ -3166,7 +3278,20 @@ export class RustGameEngine {
       if (ani.state === 'dead') {
         if (ani.deathAnim < 1) {
           ani.deathAnim = Math.min(1, ani.deathAnim + dt * 2.1);
-          animateAnimalRig(ani.rig, 'dead', 0, ani.animPhase, this.simTimeSec, 0, ani.deathAnim);
+          if (ani.animator) {
+            ani.animator.play('death', 0.14, 1);
+            ani.animator.update(dt);
+          } else if (ani.isGlbModel) {
+            const inner = ani.mesh.userData.glbInner as THREE.Object3D | undefined;
+            if (inner) {
+              inner.rotation.z = ani.deathAnim * (Math.PI * 0.48);
+              inner.position.y = ani.deathAnim * 0.35;
+            }
+          } else {
+            animateAnimalRig(ani.rig, 'dead', 0, ani.animPhase, this.simTimeSec, 0, ani.deathAnim);
+          }
+        } else if (ani.animator) {
+          ani.animator.update(dt);
         }
         continue;
       }
@@ -3278,9 +3403,44 @@ export class RustGameEngine {
       ani.mesh.position.set(ani.x, ani.y, ani.z);
       ani.mesh.rotation.y = ani.yaw;
 
-      // Update procedural skeletal animation only for reasonably visible range
+      // Update animation only for reasonably visible range
       if (distP < 120) {
-        animateAnimalRig(ani.rig, ani.state, speed, ani.animPhase, this.simTimeSec, ani.attackAnim, ani.deathAnim);
+        if (ani.animator) {
+          if (ani.attackAnim > 0.25) {
+            ani.animator.play('attack', 0.1, 1.25);
+          } else if (ani.state === 'chase' || ani.state === 'flee') {
+            ani.animator.play('run', 0.18, 1.15);
+          } else if (ani.state === 'wander' && speed > 0.1) {
+            ani.animator.play('walk', 0.22, 1.0);
+          } else {
+            ani.animator.play('idle', 0.25, 1.0);
+          }
+          ani.animator.update(dt);
+        } else if (ani.isGlbModel) {
+          // Subtle procedural gait / rear-up / lunge for static Bear GLB
+          const inner = ani.mesh.userData.glbInner as THREE.Object3D | undefined;
+          if (inner) {
+            if (ani.state === 'warn') {
+              inner.rotation.x = THREE.MathUtils.damp(inner.rotation.x, -0.34, 8, dt);
+              inner.position.y = THREE.MathUtils.damp(inner.position.y, 0.22, 8, dt);
+              inner.rotation.z = Math.sin(this.simTimeSec * 9) * 0.04;
+            } else if (ani.attackAnim > 0.1) {
+              inner.rotation.x = THREE.MathUtils.damp(inner.rotation.x, 0.24 * ani.attackAnim, 14, dt);
+              inner.position.y = THREE.MathUtils.damp(inner.position.y, 0.12 * ani.attackAnim, 14, dt);
+            } else if (speed > 0.1) {
+              const stride = Math.sin(ani.animPhase * 1.4);
+              inner.position.y = Math.abs(stride) * 0.08;
+              inner.rotation.z = stride * 0.05;
+              inner.rotation.x = THREE.MathUtils.damp(inner.rotation.x, 0.03, 8, dt);
+            } else {
+              inner.position.y = THREE.MathUtils.damp(inner.position.y, Math.sin(this.simTimeSec * 2 + ani.animPhase) * 0.015, 6, dt);
+              inner.rotation.x = THREE.MathUtils.damp(inner.rotation.x, 0, 8, dt);
+              inner.rotation.z = THREE.MathUtils.damp(inner.rotation.z, 0, 8, dt);
+            }
+          }
+        } else {
+          animateAnimalRig(ani.rig, ani.state, speed, ani.animPhase, this.simTimeSec, ani.attackAnim, ani.deathAnim);
+        }
       }
     }
 
@@ -3291,6 +3451,7 @@ export class RustGameEngine {
           bot.alive = true;
           bot.hp = bot.maxHp;
           bot.mesh.visible = true;
+          bot.animator?.resetTo('idle');
         }
         continue;
       }
@@ -3298,9 +3459,12 @@ export class RustGameEngine {
       const distP = Math.hypot(this.px - bot.x, this.pz - bot.z);
       const hostile = shouldBotAttackPlayer(this.worldConfig.difficulty, bot.role);
 
+      let botMoving = false;
+      let botAttacked = false;
       if (hostile && distP < 36 && this.hasLineOfSight(bot.x, bot.y + 1.5, bot.z, this.px, this.py + 1.35, this.pz)) {
         bot.yaw = Math.atan2(this.px - bot.x, this.pz - bot.z);
         if (bot.fireCooldown <= 0) {
+          botAttacked = true;
           bot.fireCooldown = bot.role === 'scientist' ? 1.05 : 1.4;
           const dir = new THREE.Vector3(this.px - bot.x, this.py + 1.0 - (bot.y + 1.2), this.pz - bot.z).normalize();
           dir.x += (Math.random() - 0.5) * 0.08;
@@ -3324,6 +3488,7 @@ export class RustGameEngine {
           this.sound.playGunshot('pistol', { x: bot.x, y: bot.y, z: bot.z });
         }
       } else {
+        botMoving = true;
         bot.patrolAngle += dt * 0.35;
         const tx = bot.homeX + Math.cos(bot.patrolAngle) * 14;
         const tz = bot.homeZ + Math.sin(bot.patrolAngle) * 14;
@@ -3334,6 +3499,17 @@ export class RustGameEngine {
       }
       bot.mesh.position.set(bot.x, bot.y, bot.z);
       bot.mesh.rotation.y = bot.yaw;
+
+      if (bot.animator && distP < 120) {
+        if (botAttacked) {
+          bot.animator.play('attack', 0.1, 1.3);
+        } else if (botMoving) {
+          bot.animator.play('walk', 0.22, 1.0);
+        } else {
+          bot.animator.play('idle', 0.22, 1.0);
+        }
+        bot.animator.update(dt);
+      }
     }
   }
 
@@ -3457,6 +3633,8 @@ export class RustGameEngine {
   private onContextLost = (e: Event) => {
     e.preventDefault();
     this.contextLost = true;
+    this.clearHeldInputs();
+    this.emitHud();
   };
 
   private onContextRestored = () => {
@@ -3465,8 +3643,21 @@ export class RustGameEngine {
     this.lastCanvasH = 0;
     this.handleResize();
     this.renderer.shadowMap.needsUpdate = true;
-    if (!this.menuOpen) {
+    if (!this.menuOpen && !this.documentHidden) {
       this.renderFrame();
+    }
+    this.emitHud();
+  };
+
+  private onVisibilityChange = () => {
+    this.documentHidden = document.hidden;
+    if (this.documentHidden) {
+      this.clearHeldInputs();
+    } else if (!this.disposed) {
+      this.lastTime = performance.now();
+      cancelAnimationFrame(this.frameId);
+      clearTimeout(this.frameId);
+      this.scheduleNextTick();
     }
   };
 
@@ -3487,6 +3678,7 @@ export class RustGameEngine {
     window.addEventListener('orientationchange', this.onWindowResize);
     window.visualViewport?.addEventListener('resize', this.onWindowResize);
     document.addEventListener('pointerlockchange', this.onPointerLockChange);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
     this.renderer.domElement.addEventListener('contextmenu', this.onContextMenu);
     this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost);
     this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestored);
@@ -3507,10 +3699,14 @@ export class RustGameEngine {
     window.removeEventListener('orientationchange', this.onWindowResize);
     window.visualViewport?.removeEventListener('resize', this.onWindowResize);
     document.removeEventListener('pointerlockchange', this.onPointerLockChange);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
     this.renderer.domElement.removeEventListener('contextmenu', this.onContextMenu);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored);
 
+    this.disposeEntityAnimators();
+    this.glbViewModel?.animator?.dispose();
+    this.glbViewModel = null;
     this.clearGroup(this.deployableGroup, true);
     this.clearGroup(this.entityGroup, true);
     this.clearGroup(this.wireGroup, true);
@@ -3694,6 +3890,10 @@ export class RustGameEngine {
       seed: this.worldConfig.seed,
       activeWeaponRecoil: this.recoilAnim,
       wireSourceId: this.wireSourceId,
+      loadingAssets: this.loadingAssets,
+      loadingProgress: this.loadingProgress,
+      loadingLabel: this.loadingLabel,
+      contextLost: this.contextLost,
     };
 
     this.onHudUpdate(snap);
