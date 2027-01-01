@@ -87,6 +87,27 @@ export const MODEL_MANIFEST = {
   first_aid_kit: 'First Aid Kit.glb',
   health_pack: 'Health.glb',
   gas_can: 'Gas Can.glb',
+
+  // Vehicles, Safe Zones, Offshore & Extra Monuments
+  rowboat: 'Rowboat.glb',
+  speedboat: 'Speedboat.glb',
+  raft: 'Raft.glb',
+  green_truck: 'Green Truck.glb',
+  flatbed_truck: 'Flatbed Truck.glb',
+  vending_machine: 'Vending Machine.glb',
+  sat_dish_large: 'Satellite Dish Large.glb',
+  sat_dish: 'Satellite Dish.glb',
+  rocket_ship: 'Rocket Ship.glb',
+  cooling_tower: 'Cooling Tower.glb',
+  drilling_rig: 'Drilling Rig.glb',
+  shark: 'Shark.glb',
+  rail_tank_car: 'Rail Tank Car.glb',
+  gondola_rail_car: 'Gondola Rail Car.glb',
+  water_tower: 'Water Tower.glb',
+  warning_beacon: 'Warning Beacon.glb',
+  subway_train: 'Subway Train.glb',
+  wooden_fence: 'Wooden Fence.glb',
+  iron_fence: 'Iron Fence.glb',
 } as const;
 
 export type ModelKey = keyof typeof MODEL_MANIFEST;

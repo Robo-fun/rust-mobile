@@ -50,6 +50,9 @@ interface HudOverlayProps {
   onJump: () => void;
   onReload: () => void;
   onInteract: () => void;
+  onVehicleLift?: (val: number) => void;
+  onRefuelVehicle?: () => void;
+  onExitVehicle?: () => void;
 }
 
 function formatTime(t: number): string {
@@ -84,6 +87,9 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
   onJump,
   onReload,
   onInteract,
+  onVehicleLift,
+  onRefuelVehicle,
+  onExitVehicle,
 }) => {
   const isTouchDevice = useMemo(() => {
     if (typeof window === 'undefined') return false;
@@ -497,14 +503,14 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </button>
           )}
 
-          {/* Right Action Cluster (+ landscape mobile ammo pill cleanly above R button, never under ПРЫГ) */}
+          {/* Right Action Cluster (+ landscape mobile ammo pill cleanly above R button, never overlapping HP bar) */}
           {snap.activeMagSize > 0 && (
-            <div className="pointer-events-none hidden sm:flex fixed right-[122px] bottom-[198px] items-baseline gap-1 rounded-sm border border-[#d6c6ae]/35 bg-[#181613]/92 px-2 py-0.5 font-mono-num text-xs font-black text-[#ede6da] shadow">
+            <div className="pointer-events-none hidden sm:flex fixed right-[122px] bottom-[234px] items-baseline gap-1 rounded-sm border border-[#d6c6ae]/35 bg-[#181613]/92 px-2 py-0.5 font-mono-num text-xs font-black text-[#ede6da] shadow">
               <span>{snap.activeAmmo}</span>
               <span className="text-[10px] font-normal text-[#9f9688]">/ {snap.activeMagSize}</span>
             </div>
           )}
-          <div className="pointer-events-auto fixed right-3 bottom-18 grid grid-cols-3 gap-2">
+          <div className="pointer-events-auto fixed right-3 bottom-[106px] grid grid-cols-3 gap-2">
             <button
               type="button"
               onClick={onToggleCrouch}
@@ -570,6 +576,59 @@ export const HudOverlay: React.FC<HudOverlayProps> = ({
             </button>
           </div>
         </>
+      )}
+      {/* Active Vehicle HUD Bar (boats, trucks, minicopter) */}
+      {snap.activeVehicle && (
+        <div className="pointer-events-auto absolute top-14 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-sm border border-[#d9822b]/50 bg-[#181613]/92 px-3 py-1.5 text-[11px] font-bold text-[#ede6da] shadow-xl">
+          <span className="uppercase tracking-wider text-[#d9822b]">{snap.activeVehicle.name}</span>
+          <span className="font-mono-num text-[#6c8e3c]">{snap.activeVehicle.speedKmh} км/ч</span>
+          {snap.activeVehicle.isAir && (
+            <span className="font-mono-num text-[#5fa3cc]">{snap.activeVehicle.altitude}м</span>
+          )}
+          <span className="font-mono-num text-[#e6bd4f]">
+            ТНК {snap.activeVehicle.fuel}/{snap.activeVehicle.maxFuel}
+          </span>
+          <button
+            type="button"
+            onClick={() => onRefuelVehicle?.()}
+            className="rounded-sm bg-[#3a4a24] px-2 py-0.5 text-[10px] font-extrabold uppercase text-[#cde89c] hover:bg-[#4c612f]"
+          >
+            +ТНК
+          </button>
+          <button
+            type="button"
+            onClick={() => onExitVehicle?.()}
+            className="rounded-sm bg-[#8a3225] px-2 py-0.5 text-[10px] font-extrabold uppercase text-white hover:bg-[#a83e2e]"
+          >
+            Выйти
+          </button>
+        </div>
+      )}
+
+      {/* Minicopter Mobile Lift Controls (Up / Down) */}
+      {snap.activeVehicle?.isAir && (
+        <div className="pointer-events-auto absolute right-3 top-1/2 flex -translate-y-1/2 flex-col gap-2">
+          <button
+            type="button"
+            onPointerDown={() => onVehicleLift?.(1)}
+            onPointerUp={() => onVehicleLift?.(0)}
+            onPointerLeave={() => onVehicleLift?.(0)}
+            onPointerCancel={() => onVehicleLift?.(0)}
+            className="flex h-12 w-12 items-center justify-center rounded-full border border-[#5fa3cc]/55 bg-[#1a2c38]/88 text-[10px] font-extrabold uppercase text-white shadow-lg"
+          >
+            ВВЕРХ
+          </button>
+          <button
+            type="button"
+            onPointerDown={() => onVehicleLift?.(-1)}
+            onPointerUp={() => onVehicleLift?.(0)}
+            onPointerLeave={() => onVehicleLift?.(0)}
+            onPointerCancel={() => onVehicleLift?.(0)}
+            className="flex h-12 w-12 items-center justify-center rounded-full border border-[#d9822b]/55 bg-[#2d2118]/88 text-[10px] font-extrabold uppercase text-white shadow-lg"
+          >
+            ВНИЗ
+          </button>
+        </div>
       )}
     </div>
   );

@@ -12,6 +12,21 @@ import {
 } from '../entities/animalsAndAi';
 import { WorldEventsController } from '../entities/events';
 import {
+  BradleyApc,
+  OceanShark,
+  createBradleyEliteCrates,
+  spawnBradleyApc,
+  spawnOceanSharks,
+} from '../entities/bosses';
+import {
+  VEHICLE_SPECS,
+  VehicleEntity,
+  createVehicleEntity,
+  spawnWorldVehicles,
+  updateVehiclePhysics,
+} from '../systems/vehicles';
+import { type ShopOffer } from '../ui/ShopModal';
+import {
   buildBuildingGeometry,
   buildDeployableMesh,
   buildLowPolyExplosiveMesh,
@@ -277,6 +292,14 @@ export class RustGameEngine {
   private wires: WireConnection[] = [];
   private animals: AnimalEntity[] = [];
   private bots: BotEntity[] = [];
+  private vehicles: VehicleEntity[] = [];
+  private activeVehicleId: string | null = null;
+  private vehicleLiftInput = 0;
+  private bradley: BradleyApc | null = null;
+  private sharks: OceanShark[] = [];
+  private vendorPositions: Array<{ x: number; y: number; z: number; kind: 'outpost' | 'bandit'; label: string }> = [];
+  private shopKind: 'outpost' | 'bandit' | null = null;
+  private wasInWater = false;
   private markers: MapMarker[] = [];
   private combatLog: CombatLogEntry[] = [];
   private notifications: Array<{ id: number; text: string; color: string; ts: number }> = [];
@@ -431,7 +454,7 @@ export class RustGameEngine {
 
     this.renderer.autoClear = false;
     const aspect = this.lastCanvasW / Math.max(1, this.lastCanvasH);
-    this.camera = new THREE.PerspectiveCamera(72, aspect, 0.12, 950);
+    this.camera = new THREE.PerspectiveCamera(72, aspect, 0.12, 1350);
     this.scene.add(this.camera);
 
     // Dedicated viewmodel layer (near=0.01 prevents AK-47 ADS receiver & finger clipping!)
@@ -592,6 +615,12 @@ export class RustGameEngine {
     for (const a of this.animals) this.entityGroup.add(a.mesh);
     this.bots = spawnBots(this.worldConfig.seed, this.sites, this.monuments, this.worldConfig.botCount);
     for (const b of this.bots) this.entityGroup.add(b.mesh);
+    this.vehicles = spawnWorldVehicles(this.worldConfig.seed, this.sites);
+    for (const v of this.vehicles) this.entityGroup.add(v.mesh);
+    this.bradley = spawnBradleyApc(this.sites, this.worldConfig.seed);
+    if (this.bradley) this.entityGroup.add(this.bradley.mesh);
+    this.sharks = spawnOceanSharks(this.sites);
+    for (const sh of this.sharks) this.entityGroup.add(sh.mesh);
 
     // Refresh current viewmodel immediately with GLB weapon/tool if matched
     this.viewModelItemId = null;
@@ -758,6 +787,7 @@ export class RustGameEngine {
     this.monumentWalkables = mon.walkables;
     this.rotatingBeacons = mon.rotatingBeacons;
     this.radiationZones = mon.radiationZones;
+    this.vendorPositions = mon.vendorPositions;
     this.scene.add(mon.group);
 
     for (const d of mon.deployables) {
@@ -784,12 +814,22 @@ export class RustGameEngine {
       }
     }
 
-    // Spawn animals & bots
+    // Spawn animals, bots, vehicles, Bradley APC & Ocean Sharks
     this.animals = spawnAnimals(seed, this.sites);
     for (const a of this.animals) this.entityGroup.add(a.mesh);
 
     this.bots = spawnBots(seed, this.sites, this.monuments, this.worldConfig.botCount);
     for (const b of this.bots) this.entityGroup.add(b.mesh);
+
+    this.vehicles = spawnWorldVehicles(seed, this.sites);
+    this.activeVehicleId = null;
+    for (const v of this.vehicles) this.entityGroup.add(v.mesh);
+
+    this.bradley = spawnBradleyApc(this.sites, seed);
+    if (this.bradley) this.entityGroup.add(this.bradley.mesh);
+
+    this.sharks = spawnOceanSharks(this.sites);
+    for (const sh of this.sharks) this.entityGroup.add(sh.mesh);
 
     if (resetPlayer) {
       this.spawnOnRandomBeach();
@@ -945,7 +985,10 @@ export class RustGameEngine {
     if (ok) {
       this.lastSavedAt = data.savedAt;
       this.hasSave = true;
-      if (!silent) this.notify('Мир сохранён (IndexedDB)', '#4da851');
+      if (!silent) {
+        this.sound.playSave();
+        this.notify('Мир сохранён (IndexedDB)', '#4da851');
+      }
     }
     this.emitHud();
   }
@@ -1028,7 +1071,7 @@ export class RustGameEngine {
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.settings.shadows && this.settings.graphics !== 'low';
     this.sunLight.castShadow = this.renderer.shadowMap.enabled;
     this.renderer.shadowMap.needsUpdate = true;
-    this.camera.far = Math.max(220, this.settings.viewDistance + 220);
+    this.camera.far = Math.max(1250, this.settings.viewDistance + 750);
     this.camera.updateProjectionMatrix();
   }
 
@@ -1710,11 +1753,153 @@ export class RustGameEngine {
     return hits.length > 0 ? hits[0] : null;
   }
 
+  public setVehicleLift(val: number): void {
+    this.vehicleLiftInput = Math.max(-1, Math.min(1, val));
+  }
+
+  public exitVehicle(): void {
+    if (!this.activeVehicleId) return;
+    const v = this.vehicles.find((x) => x.id === this.activeVehicleId);
+    if (v) {
+      this.px = v.x + Math.cos(v.yaw) * 2.2;
+      this.pz = v.z - Math.sin(v.yaw) * 2.2;
+      this.py = Math.max(v.y + 0.3, getTerrainHeight(this.px, this.pz, this.worldConfig.seed, this.sites) + 0.15);
+    }
+    this.activeVehicleId = null;
+    this.vehicleLiftInput = 0;
+    this.notify('Вы вышли из техники', '#9f9688');
+    this.emitHud();
+  }
+
+  public refuelActiveVehicle(): void {
+    if (!this.activeVehicleId) return;
+    const v = this.vehicles.find((x) => x.id === this.activeVehicleId);
+    if (!v) return;
+    const need = Math.ceil(v.maxFuel - v.fuel);
+    if (need <= 0) {
+      this.notify('Бак полон', '#6c8e3c');
+      return;
+    }
+    const avail = countItem(this.inventory, 'low_grade') + countItem(this.hotbar, 'low_grade');
+    const take = Math.min(need, avail, 50);
+    if (take <= 0) {
+      this.notify('Нужен ТНК (Low Grade Fuel)', '#cd412b');
+      return;
+    }
+    let rem = take;
+    const fromInv = Math.min(rem, countItem(this.inventory, 'low_grade'));
+    if (fromInv > 0) {
+      removeItemFromSlots(this.inventory, 'low_grade', fromInv);
+      rem -= fromInv;
+    }
+    if (rem > 0) removeItemFromSlots(this.hotbar, 'low_grade', rem);
+    v.fuel = Math.min(v.maxFuel, v.fuel + take);
+    this.sound.playPickup();
+    this.notify(`+${take} ТНК заправлено`, '#6c8e3c');
+    this.emitHud();
+  }
+
+  public closeShop(): void {
+    this.shopKind = null;
+    this.menuOpen = false;
+    this.emitHud();
+  }
+
+  public buyShopOffer(offer: ShopOffer): void {
+    const invScrap = countItem(this.inventory, 'scrap');
+    const hbScrap = countItem(this.hotbar, 'scrap');
+    if (invScrap + hbScrap < offer.scrapCost) {
+      this.notify('Недостаточно скрапа', '#cd412b');
+      return;
+    }
+    let rem = offer.scrapCost;
+    const takeInv = Math.min(rem, invScrap);
+    if (takeInv > 0) {
+      removeItemFromSlots(this.inventory, 'scrap', takeInv);
+      rem -= takeInv;
+    }
+    if (rem > 0) removeItemFromSlots(this.hotbar, 'scrap', rem);
+
+    if (offer.kind === 'item' && offer.itemId) {
+      const leftover = addItemToSlots(this.inventory, offer.itemId, offer.count ?? 1);
+      if (leftover > 0) addItemToSlots(this.hotbar, offer.itemId, leftover);
+      this.notify(`Куплено: ${offer.label}`, '#6c8e3c');
+    } else if (offer.kind === 'vehicle' && offer.vehicleKind) {
+      const isWater = VEHICLE_SPECS[offer.vehicleKind].isWater;
+      const fx = -Math.sin(this.yaw);
+      const fz = -Math.cos(this.yaw);
+      let sx = this.px + fx * 10;
+      let sz = this.pz + fz * 10;
+      let sy = getTerrainHeight(sx, sz, this.worldConfig.seed, this.sites);
+      if (isWater) {
+        // Push toward nearest ocean edge along player heading
+        const ang = Math.atan2(this.pz, this.px);
+        sx = Math.cos(ang) * 580;
+        sz = Math.sin(ang) * 580;
+        sy = WATER_LEVEL - 0.15;
+        this.notify(`${offer.label} доставлена на берег (метка на воде)`, '#5fa3cc');
+      } else {
+        this.notify(`Получена техника: ${offer.label}`, '#6c8e3c');
+      }
+      const veh = createVehicleEntity(
+        `veh_buy_${Date.now()}`,
+        offer.vehicleKind,
+        sx,
+        Math.max(WATER_LEVEL - 0.15, sy + 0.15),
+        sz,
+        this.yaw + Math.PI,
+        Math.round(VEHICLE_SPECS[offer.vehicleKind].maxFuel * 0.75)
+      );
+      this.vehicles.push(veh);
+      this.entityGroup.add(veh.mesh);
+    }
+    this.sound.playPurchase();
+    this.emitHud();
+  }
+
+  private isPlayerInSafeZone(): boolean {
+    for (const m of this.monuments) {
+      if (m.safeZone && Math.hypot(this.px - m.x, this.pz - m.z) < m.radius) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   public interactAction(): void {
     this.sound.unlock();
+    if (this.activeVehicleId) {
+      this.exitVehicle();
+      return;
+    }
     if (this.ridingAnimalId) {
       this.ridingAnimalId = null;
       this.notify('Вы спешились с лошади', '#9f9688');
+      this.emitHud();
+      return;
+    }
+
+    // Check nearby safe zone Vending Machine vendor
+    const nearVendor = this.vendorPositions.find(
+      (vp) => Math.hypot(this.px - vp.x, this.pz - vp.z) < 4.8
+    );
+    if (nearVendor) {
+      this.shopKind = nearVendor.kind;
+      this.menuOpen = true;
+      this.sound.playPickup();
+      this.emitHud();
+      return;
+    }
+
+    // Check nearby vehicle for easy mobile boarding
+    const nearVeh = this.vehicles.find(
+      (v) => Math.hypot(this.px - v.x, this.pz - v.z) < 5.0 && Math.abs(this.py - v.y) < 3.5
+    );
+    if (nearVeh) {
+      this.activeVehicleId = nearVeh.id;
+      this.ridingAnimalId = null;
+      this.sound.playDoor(true);
+      this.notify(`${nearVeh.name}: E — выйти`, '#d9822b');
       this.emitHud();
       return;
     }
@@ -1724,6 +1909,17 @@ export class RustGameEngine {
 
     const type = hit.object.userData.entityType;
     const id = hit.object.userData.entityId as string;
+
+    if (type === 'vehicle') {
+      const v = this.vehicles.find((x) => x.id === id);
+      if (v) {
+        this.activeVehicleId = v.id;
+        this.sound.playDoor(true);
+        this.notify(`${v.name}: E — выйти`, '#d9822b');
+        this.emitHud();
+      }
+      return;
+    }
 
     if (type === 'animal') {
       const ani = this.animals.find((a) => a.id === id);
@@ -1758,7 +1954,7 @@ export class RustGameEngine {
       }
       if (dep.inventory) {
         this.activeContainerId = dep.id;
-        this.sound.playPickup();
+        this.sound.playChestOpen();
         this.emitHud();
       }
       return;
@@ -2270,6 +2466,38 @@ export class RustGameEngine {
         this.damageBot(bot.id, 140, 'chest', kind, 'explosion');
       }
     }
+    // Bradley APC takes heavy explosive damage -> drops 2 Elite Crates!
+    if (this.bradley && this.bradley.alive) {
+      const db = Math.hypot(this.bradley.x - x, this.bradley.z - z);
+      if (db <= radius + 4.5) {
+        const dmg = kind === 'c4' ? 420 : kind === 'rocket' ? 280 : kind === 'satchel' ? 140 : 90;
+        this.bradley.hp -= dmg;
+        this.hitMarker = { kind: 'normal', ts: Date.now() };
+        if (this.bradley.hp <= 0) {
+          this.bradley.alive = false;
+          this.bradley.mesh.visible = false;
+          this.bradley.respawnAt = Date.now() + 600_000;
+          this.spawnBurst(this.bradley.x, this.bradley.y + 2.2, this.bradley.z, 0xff7029, 28);
+          this.hitMarker = { kind: 'kill', ts: Date.now() };
+          for (const cr of createBradleyEliteCrates(this.bradley.x, this.bradley.y, this.bradley.z)) {
+            this.addDeployableInternal(cr);
+          }
+          this.notify('Танк Брэдли уничтожен! Выпали 2 элитных ящика!', '#d9822b');
+        }
+      }
+    }
+    for (const sh of this.sharks) {
+      if (!sh.alive) continue;
+      if (Math.hypot(sh.x - x, sh.z - z) <= radius + 2.5) {
+        sh.hp -= 120;
+        if (sh.hp <= 0) {
+          sh.alive = false;
+          sh.mesh.visible = false;
+          sh.respawnAt = Date.now() + 300_000;
+          this.notify('Акула повержена!', '#6c8e3c');
+        }
+      }
+    }
   }
 
   private applyBuildingDamage(b: BuildingPieceState, dmg: number): void {
@@ -2620,6 +2848,7 @@ export class RustGameEngine {
         if (!this.menuOpen) {
           this.updateProjectilesAndExplosives(dt);
           this.updateAnimalsAndBots(dt);
+          this.updateBossesAndSharks(dt);
           this.updateFallingTrees(dt);
         }
         this.events.update(dt, this.worldConfig.seed, this.sites, {
@@ -2773,6 +3002,53 @@ export class RustGameEngine {
       (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0) -
       (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0) +
       this.mobileMove.x;
+
+    // Drive active vehicle if seated!
+    if (this.activeVehicleId) {
+      const av = this.vehicles.find((v) => v.id === this.activeVehicleId);
+      if (av) {
+        const keyLift = (this.keys.has('Space') ? 1 : 0) - (this.keys.has('KeyC') || this.keys.has('ControlLeft') ? 1 : 0);
+        const lift = this.vehicleLiftInput !== 0 ? this.vehicleLiftInput : keyLift;
+        updateVehiclePhysics(
+          av,
+          {
+            throttle: Math.max(-1, Math.min(1, forwardInput)),
+            steer: Math.max(-1, Math.min(1, strafeInput)),
+            lift,
+            brake: this.keys.has('Space') && !VEHICLE_SPECS[av.kind].isAir,
+          },
+          dt,
+          this.worldConfig.seed,
+          this.sites,
+          this.simTimeSec
+        );
+        const spec = VEHICLE_SPECS[av.kind];
+        this.px = av.x + Math.sin(av.yaw) * spec.seatForward;
+        this.pz = av.z + Math.cos(av.yaw) * spec.seatForward;
+        this.py = av.y + spec.seatHeight - 1.55;
+        this.yaw = av.yaw + Math.PI;
+        this.grounded = !spec.isAir;
+        for (const other of this.vehicles) {
+          if (other.id !== av.id) {
+            updateVehiclePhysics(other, null, dt, this.worldConfig.seed, this.sites, this.simTimeSec);
+          }
+        }
+        return;
+      }
+      this.activeVehicleId = null;
+    }
+
+    // Settle / bob idle vehicles smoothly
+    for (const v of this.vehicles) {
+      updateVehiclePhysics(v, null, dt, this.worldConfig.seed, this.sites, this.simTimeSec);
+    }
+
+    // Water splash audio cue when stepping/jumping into water
+    const nowInWater = this.py < WATER_LEVEL - 0.15;
+    if (nowInWater && !this.wasInWater) {
+      this.sound.playSplash();
+    }
+    this.wasInWater = nowInWater;
 
     this.isSprinting = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.isAutoRun) && !this.isCrouching && forwardInput > 0.2;
 
@@ -3045,7 +3321,7 @@ export class RustGameEngine {
         armor: calculateArmorStats(this.armor),
         sprinting: this.isSprinting,
         godMode: this.godMode,
-        safeZone: false,
+        safeZone: this.isPlayerInSafeZone(),
         buildingPrivilege: this.hasBuildingPrivilegeAt(this.px, this.pz),
         buildingBlocked: this.isBuildingBlockedAt(this.px, this.pz),
         craftingCount: this.craftQueue.length,
@@ -3269,6 +3545,95 @@ export class RustGameEngine {
           this.detonateExplosion(ex.x, ex.y, ex.z, ex.kind);
         }
       }
+    }
+  }
+
+  private updateBossesAndSharks(dt: number): void {
+    const inSafe = this.isPlayerInSafeZone();
+
+    // Bradley APC patrolling Launch Site
+    if (this.bradley) {
+      const b = this.bradley;
+      if (!b.alive) {
+        if (Date.now() > b.respawnAt) {
+          b.alive = true;
+          b.hp = b.maxHp;
+          b.mesh.visible = true;
+        }
+      } else {
+        b.patrolAngle += dt * 0.16;
+        const px = b.homeX + Math.cos(b.patrolAngle) * 26;
+        const pz = b.homeZ + Math.sin(b.patrolAngle) * 24;
+        const dx = px - b.x;
+        const dz = pz - b.z;
+        b.yaw = Math.atan2(dx, dz);
+        b.x = px;
+        b.z = pz;
+        b.y = getTerrainHeight(b.x, b.z, this.worldConfig.seed, this.sites);
+        b.mesh.position.set(b.x, b.y, b.z);
+        b.mesh.rotation.y = b.yaw;
+
+        const dist = Math.hypot(this.px - b.x, this.pz - b.z);
+        if (dist < 52 && !inSafe && !this.godMode && this.worldConfig.difficulty !== 'peaceful') {
+          const aimYaw = Math.atan2(this.px - b.x, this.pz - b.z) - b.yaw;
+          b.turret.rotation.y = aimYaw;
+          b.fireCooldown -= dt;
+          if (b.fireCooldown <= 0 && this.hasLineOfSight(b.x, b.y + 2.5, b.z, this.px, this.py + 1.2, this.pz)) {
+            b.fireCooldown = 1.9;
+            this.sound.playGunshot('rifle', { x: b.x, y: b.y + 2.5, z: b.z });
+            const dmg = calculateHitDamage(14, 'chest', calculateArmorStats(this.armor), 'projectile');
+            this.vitals.hp = Math.max(0, this.vitals.hp - dmg);
+            this.damageFlash = 0.45;
+            this.lastAttackerName = 'Танк Брэдли';
+            this.lastDamageAt = Date.now();
+            if (this.vitals.hp <= 0) this.triggerDeath('Огнестрельное ранение', 'Танк Брэдли');
+          }
+        }
+      }
+    }
+
+    // Ocean Sharks patrolling deep water & Oil Rig
+    for (const sh of this.sharks) {
+      if (!sh.alive) {
+        if (Date.now() > sh.respawnAt) {
+          sh.alive = true;
+          sh.hp = sh.maxHp;
+          sh.mesh.visible = true;
+        }
+        continue;
+      }
+      sh.attackCooldown = Math.max(0, sh.attackCooldown - dt);
+      const playerSwimming = this.py < WATER_LEVEL - 0.1 && !this.activeVehicleId && !inSafe && !this.godMode;
+      const distPlayer = Math.hypot(this.px - sh.x, this.pz - sh.z);
+
+      if (playerSwimming && distPlayer < 32 && this.worldConfig.difficulty !== 'peaceful') {
+        const dx = this.px - sh.x;
+        const dz = this.pz - sh.z;
+        const len = Math.hypot(dx, dz) || 1;
+        sh.x += (dx / len) * 6.8 * dt;
+        sh.z += (dz / len) * 6.8 * dt;
+        sh.yaw = Math.atan2(dx, dz);
+        if (distPlayer < 2.8 && sh.attackCooldown <= 0) {
+          sh.attackCooldown = 1.8;
+          this.sound.playSplash();
+          const dmg = calculateHitDamage(18, 'chest', calculateArmorStats(this.armor), 'melee');
+          this.vitals.hp = Math.max(0, this.vitals.hp - dmg);
+          this.damageFlash = 0.5;
+          this.lastAttackerName = 'Акула';
+          this.lastDamageAt = Date.now();
+          this.notify('Акула атакует!', '#cd412b');
+          if (this.vitals.hp <= 0) this.triggerDeath('Укус акулы', 'Акула');
+        }
+      } else {
+        sh.swimAngle += dt * 0.25;
+        const tx = sh.homeX + Math.cos(sh.swimAngle) * 28;
+        const tz = sh.homeZ + Math.sin(sh.swimAngle) * 28;
+        sh.yaw = Math.atan2(tx - sh.x, tz - sh.z);
+        sh.x = tx;
+        sh.z = tz;
+      }
+      sh.mesh.position.set(sh.x, WATER_LEVEL - 0.55 + Math.sin(this.simTimeSec * 2 + sh.swimAngle) * 0.12, sh.z);
+      sh.mesh.rotation.y = sh.yaw + Math.sin(this.simTimeSec * 5 + sh.swimAngle) * 0.08;
     }
   }
 
@@ -3777,11 +4142,27 @@ export class RustGameEngine {
 
   private getInteractPrompt(): { label: string | null; sub: string | null } {
     if (this.phase !== 'playing' || this.menuOpen) return { label: null, sub: null };
+    if (this.activeVehicleId) {
+      const av = this.vehicles.find((v) => v.id === this.activeVehicleId);
+      return { label: `Выйти: ${av?.name ?? 'техника'} [E]`, sub: null };
+    }
     if (this.ridingAnimalId) return { label: 'Слезть с лошади [E]', sub: null };
+    const nearVendor = this.vendorPositions.find(
+      (vp) => Math.hypot(this.px - vp.x, this.pz - vp.z) < 4.8
+    );
+    if (nearVendor) return { label: `${nearVendor.label} [E]`, sub: 'Безопасная зона · Обмен на скрап' };
+    const nearVeh = this.vehicles.find(
+      (v) => Math.hypot(this.px - v.x, this.pz - v.z) < 5.0 && Math.abs(this.py - v.y) < 3.5
+    );
+    if (nearVeh) return { label: `Сесть: ${nearVeh.name} [E]`, sub: `Топливо: ${Math.round(nearVeh.fuel)}/${nearVeh.maxFuel}` };
     const hit = this.getLookTarget(4.5);
     if (!hit) return { label: null, sub: null };
     const t = hit.object.userData.entityType;
     const id = hit.object.userData.entityId as string;
+    if (t === 'vehicle') {
+      const v = this.vehicles.find((x) => x.id === id);
+      if (v) return { label: `Сесть: ${v.name} [E]`, sub: `Топливо: ${Math.round(v.fuel)}/${v.maxFuel}` };
+    }
     if (t === 'animal') {
       const a = this.animals.find((x) => x.id === id);
       if (a?.kind === 'horse' && a.state !== 'dead') return { label: 'Оседлать лошадь [E]', sub: null };
@@ -3808,6 +4189,7 @@ export class RustGameEngine {
     const armorStats = calculateArmorStats(this.armor);
     const interact = this.getInteractPrompt();
     const now = Date.now();
+    const av = this.activeVehicleId ? this.vehicles.find((v) => v.id === this.activeVehicleId) : null;
 
     const snap: HudSnapshot = {
       phase: this.phase,
@@ -3822,7 +4204,7 @@ export class RustGameEngine {
         poison: this.vitals.poison > 1,
         buildingPrivilege: this.hasBuildingPrivilegeAt(this.px, this.pz),
         buildingBlocked: this.isBuildingBlockedAt(this.px, this.pz),
-        safeZone: false,
+        safeZone: this.isPlayerInSafeZone(),
         crafting: this.craftQueue.length > 0,
         hungry: this.vitals.calories < 60,
         thirsty: this.vitals.hydration < 40,
@@ -3894,6 +4276,21 @@ export class RustGameEngine {
       loadingProgress: this.loadingProgress,
       loadingLabel: this.loadingLabel,
       contextLost: this.contextLost,
+      activeVehicle: av
+        ? {
+            id: av.id,
+            kind: av.kind,
+            name: av.name,
+            hp: Math.round(av.hp),
+            maxHp: av.maxHp,
+            fuel: Math.round(av.fuel),
+            maxFuel: av.maxFuel,
+            speedKmh: Math.round(Math.abs(av.speed) * 3.6),
+            altitude: VEHICLE_SPECS[av.kind].isAir ? Math.round(av.y) : undefined,
+            isAir: VEHICLE_SPECS[av.kind].isAir,
+          }
+        : null,
+      shopKind: this.shopKind,
     };
 
     this.onHudUpdate(snap);

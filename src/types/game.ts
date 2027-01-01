@@ -115,7 +115,14 @@ export type MonumentType =
   | 'dome'
   | 'launch_site'
   | 'harbor'
-  | 'warehouse';
+  | 'warehouse'
+  | 'outpost'
+  | 'bandit_camp'
+  | 'satellite'
+  | 'airfield'
+  | 'power_plant'
+  | 'train_yard'
+  | 'oil_rig';
 
 export type HitZone = 'head' | 'chest' | 'limb';
 
@@ -351,6 +358,7 @@ export interface MonumentInfo {
   radius: number;
   radiation: number; // rads/sec inside core
   hasRecycler: boolean;
+  safeZone?: boolean;
   recyclerPos?: { x: number; y: number; z: number };
   puzzlePos?: { x: number; y: number; z: number };
   puzzleUnlocked?: boolean;
@@ -505,6 +513,19 @@ export interface HudSnapshot {
   loadingProgress?: number;
   loadingLabel?: string;
   contextLost?: boolean;
+  activeVehicle?: {
+    id: string;
+    kind: 'rowboat' | 'speedboat' | 'truck' | 'minicopter';
+    name: string;
+    hp: number;
+    maxHp: number;
+    fuel: number;
+    maxFuel: number;
+    speedKmh: number;
+    altitude?: number;
+    isAir: boolean;
+  } | null;
+  shopKind?: 'outpost' | 'bandit' | null;
 }
 
 export interface SaveData {

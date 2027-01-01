@@ -296,12 +296,12 @@ const ITEM_VM_MAP: Record<string, GlbVmSpec> = {
   rock: {
     key: 'stone_hammer',
     kind: 'tool',
-    targetMaxDim: 0.44,
+    targetMaxDim: 0.23,
     yawOffset: Math.PI / 2,
-    basePos: [0.28, -0.32, -0.38],
-    baseRot: [0.24, -0.32, 0.14],
-    adsPos: [0.28, -0.32, -0.38],
-    adsRot: [0.24, -0.32, 0.14],
+    basePos: [0.3, -0.26, -0.48],
+    baseRot: [0.2, -0.4, 0.14],
+    adsPos: [0.3, -0.26, -0.48],
+    adsRot: [0.2, -0.4, 0.14],
   },
 
   // Torch, Explosives & Medical

@@ -15,9 +15,10 @@ export interface MonumentSite {
   radius: number;
   radiation: number;
   hasRecycler: boolean;
+  safeZone?: boolean;
 }
 
-/** 7 iconic Rust monuments arranged across biomes */
+/** 14 iconic Rust monuments & safe zones arranged across biomes and ocean */
 export function generateMonumentSites(seed: number): MonumentSite[] {
   const s = ((seed % 1000) / 1000) * 0.22;
   const place = (
@@ -28,7 +29,8 @@ export function generateMonumentSites(seed: number): MonumentSite[] {
     dist: number,
     radius: number,
     radiation: number,
-    hasRecycler: boolean
+    hasRecycler: boolean,
+    safeZone = false
   ): MonumentSite => ({
     id,
     type,
@@ -38,6 +40,7 @@ export function generateMonumentSites(seed: number): MonumentSite[] {
     radius,
     radiation,
     hasRecycler,
+    safeZone,
   });
 
   return [
@@ -45,9 +48,17 @@ export function generateMonumentSites(seed: number): MonumentSite[] {
     place('mon_gas', 'gas_station', 'Заправка (Oxum\'s)', 1.2, 265, 28, 0, true),
     place('mon_market', 'supermarket', 'Супермаркет', 2.65, 275, 28, 0, true),
     place('mon_lighthouse', 'lighthouse', 'Маяк (Lighthouse)', 2.12, 485, 24, 0, true),
-    place('mon_launch', 'launch_site', 'Очистные (Воен. база)', -1.85, 270, 48, 16, true),
+    place('mon_launch', 'launch_site', 'Космодром (Launch Site)', -1.85, 270, 48, 16, true),
     place('mon_harbor', 'harbor', 'Порт (Harbor)', 0.55, 495, 36, 0, true),
     place('mon_warehouse', 'warehouse', 'Склад (Перекрёсток)', -0.75, 315, 24, 0, true),
+    // Safe zones & expanded monuments
+    place('mon_outpost', 'outpost', 'Город Учёных (Outpost)', 1.85, 255, 34, 0, true, true),
+    place('mon_bandit', 'bandit_camp', 'Лагерь Бандитов', -1.22, 360, 32, 0, true, true),
+    place('mon_satellite', 'satellite', 'Спутниковые тарелки', 0.14, 375, 34, 4, true),
+    place('mon_airfield', 'airfield', 'Аэродром (Airfield)', -2.55, 360, 46, 6, true),
+    place('mon_power', 'power_plant', 'Электростанция', -0.52, 420, 38, 14, true),
+    place('mon_train', 'train_yard', 'Ж/Д Депо (Train Yard)', 3.08, 390, 38, 6, true),
+    place('mon_oilrig', 'oil_rig', 'Нефтевышка (Oil Rig)', 0.88, 685, 26, 10, true),
   ];
 }
 
@@ -164,6 +175,7 @@ export function getTerrainHeight(x: number, z: number, seed: number, sites?: Mon
 
   const list = sites ?? generateMonumentSites(seed);
   for (const m of list) {
+    if (m.type === 'oil_rig') continue; // offshore platform stays over deep ocean
     const d = Math.hypot(x - m.x, z - m.z);
     const padR = m.radius + 16;
     if (d < padR) {
@@ -215,15 +227,15 @@ export function findBeachSpawn(seed: number, sites: MonumentSite[]): { x: number
 export function buildMonumentInfos(seed: number): MonumentInfo[] {
   const sites = generateMonumentSites(seed);
   return sites.map((s) => {
-    const y = getTerrainHeight(s.x, s.z, seed, sites);
+    const y = s.type === 'oil_rig' ? WATER_LEVEL + 6.5 : getTerrainHeight(s.x, s.z, seed, sites);
     return {
       ...s,
       y,
       recyclerPos: s.hasRecycler ? { x: s.x + (s.type === 'harbor' ? 12 : 7), y, z: s.z + 2 } : undefined,
       puzzlePos:
-        s.type === 'launch_site'
+        s.type === 'launch_site' || s.type === 'power_plant' || s.type === 'airfield' || s.type === 'train_yard'
           ? { x: s.x, y, z: s.z + 14 }
-          : s.type === 'gas_station' || s.type === 'supermarket' || s.type === 'lighthouse'
+          : s.type === 'gas_station' || s.type === 'supermarket' || s.type === 'lighthouse' || s.type === 'satellite'
           ? { x: s.x - 5, y, z: s.z + 3 }
           : undefined,
       puzzleUnlocked: false,

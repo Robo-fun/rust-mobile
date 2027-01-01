@@ -24,9 +24,10 @@ export interface MonumentBuildResult {
   radiationZones: Array<{ x: number; z: number; radius: number; strength: number }>;
   bunkerDoors: Map<string, { mesh: THREE.Object3D; info: MonumentInfo; opened: boolean }>;
   rotatingBeacons: THREE.Object3D[];
+  vendorPositions: Array<{ x: number; y: number; z: number; kind: 'outpost' | 'bandit'; label: string }>;
 }
 
-/** Builds 7 detailed recognizable composite 3D Rust Monuments with loot, recyclers, signs & puzzles */
+/** Builds 14 detailed recognizable composite 3D Rust Monuments & Safe Zones with loot, recyclers, vendors & puzzles */
 export function buildMonuments(
   monuments: MonumentInfo[],
   tex: ProceduralTexturePack
@@ -38,6 +39,7 @@ export function buildMonuments(
   const radiationZones: Array<{ x: number; z: number; radius: number; strength: number }> = [];
   const bunkerDoors = new Map<string, { mesh: THREE.Object3D; info: MonumentInfo; opened: boolean }>();
   const rotatingBeacons: THREE.Object3D[] = [];
+  const vendorPositions: Array<{ x: number; y: number; z: number; kind: 'outpost' | 'bandit'; label: string }> = [];
 
   const loadMonTex = (fname: string, rx = 3, ry = 3): THREE.Texture | null => {
     if (typeof window === 'undefined') return null;
@@ -975,15 +977,50 @@ export function buildMonuments(
       pipe.position.set(6, 5.2, -14);
       mg.add(pipe);
 
-      // Rocket gantry landmark
-      const rocketBody = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.5, 30, 12), creamMat);
-      rocketBody.position.set(2, 15, -12);
-      rocketBody.castShadow = true;
-      mg.add(rocketBody);
-      const rocketNose = new THREE.Mesh(new THREE.ConeGeometry(2.1, 6.2, 12), stripeRedMat);
-      rocketNose.position.set(2, 33, -12);
-      mg.add(rocketNose);
+      // Rocket gantry landmark (GLB Rocket Ship with procedural fallback)
+      const rocketGlb = cloneNormalizedModel('rocket_ship', {
+        targetHeight: 34,
+        alignFloor: true,
+        centerXZ: true,
+        castShadow: true,
+        receiveShadow: true,
+        cloneMaterials: true,
+      });
+      if (rocketGlb) {
+        rocketGlb.group.position.set(2, 0.2, -12);
+        mg.add(rocketGlb.group);
+      } else {
+        const rocketBody = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.5, 30, 12), creamMat);
+        rocketBody.position.set(2, 15, -12);
+        rocketBody.castShadow = true;
+        mg.add(rocketBody);
+        const rocketNose = new THREE.Mesh(new THREE.ConeGeometry(2.1, 6.2, 12), stripeRedMat);
+        rocketNose.position.set(2, 33, -12);
+        mg.add(rocketNose);
+      }
       addBox(mg, 3.8, 32, 3.8, -3.5, 0, -12, rustSteelMat, true);
+
+      const waterTower = cloneNormalizedModel('water_tower', {
+        targetHeight: 15,
+        alignFloor: true,
+        centerXZ: true,
+        castShadow: true,
+        receiveShadow: true,
+      });
+      if (waterTower) {
+        waterTower.group.position.set(-22, 0.2, -18);
+        mg.add(waterTower.group);
+      }
+      const beacon = cloneNormalizedModel('warning_beacon', {
+        targetHeight: 4.5,
+        alignFloor: true,
+        centerXZ: true,
+      });
+      if (beacon) {
+        beacon.group.position.set(14, 5.75, 6);
+        mg.add(beacon.group);
+        rotatingBeacons.push(beacon.group);
+      }
 
       // Control bunker + Red Keycard Door
       addBox(mg, 14, 5.2, 11, 14, 0, 6, concreteMat, true);
@@ -1144,8 +1181,272 @@ export function buildMonuments(
       makeCrate(`${m.id}_c1`, 'loot_crate', m.x - 2, m.y + 0.25, m.z - 4.5);
       makeCrate(`${m.id}_c2`, 'loot_crate', m.x + 2, m.y + 0.25, m.z - 4.5);
       makeCrate(`${m.id}_c3`, 'military_crate', m.x, m.y + 0.25, m.z - 2.2);
+    } else if (m.type === 'outpost') {
+      // Safe Zone: Outpost (Compound) with Vending Machines, Workbench T1, Research Table, Oil Refinery, Fences
+      addBox(mg, 44, 0.3, 40, 0, -0.1, 0, concreteMat, false);
+      // Perimeter fences
+      for (const sx of [-20, 20]) {
+        const fence = cloneNormalizedModel('iron_fence', { targetMaxXZ: 18, alignFloor: true, centerXZ: true, castShadow: true });
+        if (fence) {
+          fence.group.position.set(sx, 0.2, -16);
+          fence.group.rotation.y = Math.PI / 2;
+          mg.add(fence.group);
+        }
+      }
+      // Main compound shed
+      addBox(mg, 18, 4.6, 0.5, 0, 0, -12, concreteMat, true);
+      addBox(mg, 0.5, 4.6, 12, -8.8, 0, -6, concreteMat, true);
+      addBox(mg, 0.5, 4.6, 12, 8.8, 0, -6, concreteMat, true);
+      addBox(mg, 18.6, 0.5, 12.8, 0, 4.6, -6, darkMetalMat, false);
+
+      // Vending machines (Shop!)
+      for (const [vx, vz] of [[-4, -10.2], [4, -10.2]]) {
+        const vm = cloneNormalizedModel('vending_machine', { targetHeight: 2.3, alignFloor: true, centerXZ: true, castShadow: true });
+        if (vm) {
+          vm.group.position.set(vx, 0.2, vz);
+          mg.add(vm.group);
+        } else {
+          addBox(mg, 1.3, 2.2, 0.9, vx, 0.2, vz, lpBlue, true);
+        }
+      }
+      vendorPositions.push({ x: m.x, y: m.y + 0.2, z: m.z - 8.5, kind: 'outpost', label: 'Торговый автомат (Outpost)' });
+
+      // Workbench T1, Research Table, Repair Bench, Oil Refinery
+      deployables.push(
+        { id: `wb1_${m.id}`, type: 'workbench_1', x: m.x - 12, y: m.y + 0.2, z: m.z + 2, rotY: 0, hp: 9999, maxHp: 9999, ownerId: 'world', placedAt: 0, lastDamagedAt: 0 },
+        { id: `rt_${m.id}`, type: 'research_table', x: m.x - 12, y: m.y + 0.2, z: m.z + 7, rotY: 0, hp: 9999, maxHp: 9999, ownerId: 'world', placedAt: 0, lastDamagedAt: 0 },
+        { id: `ref_${m.id}`, type: 'oil_refinery', x: m.x + 14, y: m.y + 0.2, z: m.z + 6, rotY: 0, hp: 9999, maxHp: 9999, ownerId: 'world', placedAt: 0, lastDamagedAt: 0, active: false, inventory: new Array(6).fill(null) }
+      );
+
+      // Safe zone green sign
+      addBox(mg, 6, 1.6, 0.3, 0, 5.2, 0.1, greenDoorMat, false);
+      const beacon = cloneNormalizedModel('warning_beacon', { targetHeight: 3.5, alignFloor: true, centerXZ: true });
+      if (beacon) {
+        beacon.group.position.set(14, 0.2, -12);
+        mg.add(beacon.group);
+        rotatingBeacons.push(beacon.group);
+      }
+      // Friendly security turret pedestal
+      addBox(mg, 1.2, 3.2, 1.2, -15, 0.2, -12, darkMetalMat, true);
+      addBox(mg, 1.2, 3.2, 1.2, 15, 0.2, 12, darkMetalMat, true);
+    } else if (m.type === 'bandit_camp') {
+      // Safe Zone: Bandit Camp with Canvas Tents, Campfire, Wooden Fences & Vehicle/Gear Vendor
+      addBox(mg, 38, 0.25, 36, 0, -0.1, 0, asphaltMat, false);
+      for (const [tx, tz, ry] of [[-9, -8, 0.3], [9, -9, -0.5], [-10, 9, 1.8]]) {
+        const tent = cloneNormalizedModel('canvas_tent', { targetMaxXZ: 6.2, alignFloor: true, centerXZ: true, castShadow: true });
+        if (tent) {
+          tent.group.position.set(tx, 0.2, tz);
+          tent.group.rotation.y = ry;
+          mg.add(tent.group);
+        } else {
+          addBox(mg, 5, 2.8, 4, tx, 0.2, tz, rustSteelMat, true, ry);
+        }
+      }
+      const fence = cloneNormalizedModel('wooden_fence', { targetMaxXZ: 16, alignFloor: true, centerXZ: true, castShadow: true });
+      if (fence) {
+        fence.group.position.set(0, 0.2, -15);
+        mg.add(fence.group);
+      }
+      const vm = cloneNormalizedModel('vending_machine', { targetHeight: 2.3, alignFloor: true, centerXZ: true, castShadow: true, tintHex: 0xd9822b });
+      if (vm) {
+        vm.group.position.set(0, 0.2, -6);
+        mg.add(vm.group);
+      } else {
+        addBox(mg, 1.4, 2.2, 1.0, 0, 0.2, -6, yellowMat, true);
+      }
+      vendorPositions.push({ x: m.x, y: m.y + 0.2, z: m.z - 4.2, kind: 'bandit', label: 'Лавка бандитов (Техника)' });
+      deployables.push({
+        id: `cf_${m.id}`, type: 'campfire',
+        x: m.x, y: m.y + 0.2, z: m.z + 2, rotY: 0,
+        hp: 9999, maxHp: 9999, ownerId: 'world', placedAt: 0, lastDamagedAt: 0, active: true,
+        inventory: new Array(4).fill(null),
+      });
+    } else if (m.type === 'satellite') {
+      addBox(mg, 42, 0.25, 42, 0, -0.1, 0, concreteMat, false);
+      const dishBig = cloneNormalizedModel('sat_dish_large', { targetHeight: 22, alignFloor: true, centerXZ: true, castShadow: true, receiveShadow: true });
+      if (dishBig) {
+        dishBig.group.position.set(-9, 0.2, -8);
+        mg.add(dishBig.group);
+      } else {
+        addBox(mg, 10, 14, 10, -9, 0.2, -8, creamMat, true);
+      }
+      for (const [dx, dz, ry] of [[12, -10, -0.6], [10, 10, 2.2]]) {
+        const dSmall = cloneNormalizedModel('sat_dish', { targetHeight: 10, alignFloor: true, centerXZ: true, castShadow: true });
+        if (dSmall) {
+          dSmall.group.position.set(dx, 0.2, dz);
+          dSmall.group.rotation.y = ry;
+          mg.add(dSmall.group);
+        }
+      }
+      // Puzzle shack + green door
+      addBox(mg, 8, 3.8, 7, -5, 0.2, 6, concreteMat, true);
+      const gDoor = addBox(mg, 2.2, 2.8, 0.4, -5, 0.2, 9.7, greenDoorMat, true);
+      bunkerDoors.set(m.id, { mesh: gDoor, info: m, opened: false });
+
+      makeCrate(`${m.id}_c1`, 'military_crate', m.x - 5, m.y + 0.3, m.z + 6);
+      makeCrate(`${m.id}_c2`, 'loot_crate', m.x + 12, m.y + 0.3, m.z - 6);
+      makeCrate(`${m.id}_c3`, 'military_crate', m.x - 10, m.y + 0.3, m.z - 2);
+      makeCrate(`${m.id}_c4`, 'food_crate', m.x + 4, m.y + 0.3, m.z + 10);
+    } else if (m.type === 'airfield') {
+      // Asphalt runway + 2 large hangars + control tower
+      addBox(mg, 68, 0.25, 20, 0, -0.1, 14, asphaltMat, false);
+      // Runway white stripes
+      for (let rx = -28; rx <= 28; rx += 9) {
+        addBox(mg, 4.2, 0.05, 0.7, rx, 0.16, 14, creamMat, false);
+      }
+      // Hangars
+      for (const hx of [-18, 12]) {
+        addBox(mg, 18, 7.5, 0.6, hx, 0, -18, rustSteelMat, true);
+        addBox(mg, 0.6, 7.5, 16, hx - 8.7, 0, -10, rustSteelMat, true);
+        addBox(mg, 0.6, 7.5, 16, hx + 8.7, 0, -10, rustSteelMat, true);
+        addBox(mg, 18.6, 0.6, 16.6, hx, 7.5, -10, darkMetalMat, false);
+      }
+      // Control tower
+      addBox(mg, 6, 14, 6, -1, 0, -16, concreteMat, true);
+      addBox(mg, 8.2, 3.2, 8.2, -1, 14, -16, glassMat, false);
+      addBox(mg, 8.6, 0.5, 8.6, -1, 17.2, -16, darkMetalMat, false);
+      const afDoor = addBox(mg, 2.2, 2.8, 0.4, -1, 0.2, -12.9, redDoorMat, true);
+      bunkerDoors.set(m.id, { mesh: afDoor, info: m, opened: false });
+
+      makeCrate(`${m.id}_c1`, 'military_crate', m.x - 18, m.y + 0.3, m.z - 12);
+      makeCrate(`${m.id}_c2`, 'military_crate', m.x + 12, m.y + 0.3, m.z - 12);
+      makeCrate(`${m.id}_c3`, 'elite_crate', m.x - 1, m.y + 0.3, m.z - 14);
+      makeCrate(`${m.id}_c4`, 'loot_crate', m.x + 18, m.y + 0.3, m.z + 2);
+      makeCrate(`${m.id}_c5`, 'food_crate', m.x - 20, m.y + 0.3, m.z + 2);
+    } else if (m.type === 'power_plant') {
+      addBox(mg, 50, 0.28, 44, 0, -0.1, 0, concreteMat, false);
+      for (const tx of [-13, 10]) {
+        const ct = cloneNormalizedModel('cooling_tower', { targetHeight: 26, alignFloor: true, centerXZ: true, castShadow: true, receiveShadow: true });
+        if (ct) {
+          ct.group.position.set(tx, 0.2, -10);
+          mg.add(ct.group);
+        } else {
+          const cyl = new THREE.Mesh(new THREE.CylinderGeometry(5, 8, 24, 12), concreteMat);
+          cyl.position.set(tx, 12, -10);
+          cyl.castShadow = true;
+          mg.add(cyl);
+        }
+        colliders.push(new THREE.Box3(new THREE.Vector3(m.x + tx - 7, m.y, m.z - 17), new THREE.Vector3(m.x + tx + 7, m.y + 24, m.z - 3)));
+      }
+      // Turbine building
+      addBox(mg, 24, 8, 12, 0, 0, 12, concreteMat, true);
+      addBox(mg, 24.8, 0.6, 12.8, 0, 8, 12, darkMetalMat, false);
+      const pDoor = addBox(mg, 2.5, 3.0, 0.4, 0, 0.2, 5.8, redDoorMat, true);
+      bunkerDoors.set(m.id, { mesh: pDoor, info: m, opened: false });
+
+      makeCrate(`${m.id}_c1`, 'elite_crate', m.x - 6, m.y + 0.3, m.z + 12);
+      makeCrate(`${m.id}_c2`, 'military_crate', m.x + 6, m.y + 0.3, m.z + 12);
+      makeCrate(`${m.id}_c3`, 'military_crate', m.x, m.y + 0.3, m.z - 2);
+      makeCrate(`${m.id}_c4`, 'loot_crate', m.x + 14, m.y + 0.3, m.z + 4);
+    } else if (m.type === 'train_yard') {
+      addBox(mg, 56, 0.26, 38, 0, -0.1, 0, asphaltMat, false);
+      // Rail cars
+      const cars: Array<[string, number, number, number]> = [
+        ['subway_train', -8, -8, 0],
+        ['rail_tank_car', 10, -8, 0],
+        ['gondola_rail_car', -6, 6, 0],
+      ];
+      for (const [key, cx, cz, ry] of cars) {
+        const car = cloneNormalizedModel(key as 'subway_train' | 'rail_tank_car' | 'gondola_rail_car', {
+          targetMaxXZ: 13.5,
+          alignFloor: true,
+          centerXZ: true,
+          castShadow: true,
+          receiveShadow: true,
+        });
+        if (car) {
+          car.group.position.set(cx, 0.25, cz);
+          car.group.rotation.y = ry;
+          mg.add(car.group);
+          car.group.updateMatrixWorld(true);
+          colliders.push(new THREE.Box3().setFromObject(car.group));
+        } else {
+          addBox(mg, 12, 3.6, 3.2, cx, 0.25, cz, rustSteelMat, true);
+        }
+      }
+      // Control building
+      addBox(mg, 10, 6.2, 8, 12, 0, 10, concreteMat, true);
+      const tDoor = addBox(mg, 2.2, 2.8, 0.4, 12, 0.2, 5.8, redDoorMat, true);
+      bunkerDoors.set(m.id, { mesh: tDoor, info: m, opened: false });
+
+      makeCrate(`${m.id}_c1`, 'military_crate', m.x + 12, m.y + 0.3, m.z + 10);
+      makeCrate(`${m.id}_c2`, 'military_crate', m.x - 14, m.y + 0.3, m.z + 2);
+      makeCrate(`${m.id}_c3`, 'loot_crate', m.x + 2, m.y + 0.3, m.z + 12);
+      makeCrate(`${m.id}_c4`, 'elite_crate', m.x + 15, m.y + 0.3, m.z - 2);
+    } else if (m.type === 'oil_rig') {
+      // Offshore steel platform standing in deep ocean! m.y = WATER_LEVEL + 6.5
+      const rigY = m.y;
+      // 4 massive steel legs descending to seabed
+      for (const sx of [-14, 14]) {
+        for (const sz of [-14, 14]) {
+          addBox(mg, 2.8, 22, 2.8, sx, -21.5, sz, darkMetalMat, true);
+        }
+      }
+      // Main steel deck (local y=0 means world y = m.y)
+      addBox(mg, 36, 0.8, 36, 0, -0.4, 0, rustSteelMat, false);
+      walkables.push({ kind: 'disc', x: m.x, z: m.z, radius: 22, y: rigY + 0.4 });
+
+      // Broad boarding ramp descending toward sea level so swimmers/boats can climb up
+      addBox(mg, 5.5, 0.4, 16, -21, -3.2, 0, darkMetalMat, false, 0);
+      walkables.push({
+        kind: 'ramp',
+        x0: m.x - 28,
+        y0: 0.2,
+        z0: m.z,
+        x1: m.x - 14,
+        y1: rigY + 0.4,
+        z1: m.z,
+        halfWidth: 3.5,
+      });
+
+      // Central Drilling Rig GLB landmark
+      const rigGlb = cloneNormalizedModel('drilling_rig', {
+        targetHeight: 28,
+        alignFloor: true,
+        centerXZ: true,
+        castShadow: true,
+        receiveShadow: true,
+      });
+      if (rigGlb) {
+        rigGlb.group.position.set(4, 0.4, -4);
+        mg.add(rigGlb.group);
+      } else {
+        addBox(mg, 8, 24, 8, 4, 0.4, -4, rustSteelMat, true);
+      }
+      // Helipad H-marking
+      addBox(mg, 14, 0.2, 14, -9, 0.35, 9, darkMetalMat, false);
+      addBox(mg, 1.0, 0.08, 6.0, -11.5, 0.56, 9, yellowMat, false);
+      addBox(mg, 1.0, 0.08, 6.0, -6.5, 0.56, 9, yellowMat, false);
+      addBox(mg, 5.0, 0.08, 1.0, -9, 0.56, 9, yellowMat, false);
+
+      // Warning beacon
+      const beacon = cloneNormalizedModel('warning_beacon', { targetHeight: 4.0, alignFloor: true, centerXZ: true });
+      if (beacon) {
+        beacon.group.position.set(14, 0.4, 14);
+        mg.add(beacon.group);
+        rotatingBeacons.push(beacon.group);
+      }
+
+      // Locked Crate + Elite/Military loot!
+      deployables.push({
+        id: `locked_rig_${m.id}`, type: 'locked_crate',
+        x: m.x + 10, y: rigY + 0.4, z: m.z + 6, rotY: 0,
+        hp: 9999, maxHp: 9999, ownerId: 'world', placedAt: Date.now(), lastDamagedAt: 0, progress: 0,
+        inventory: [
+          { itemId: 'm249', count: 1, durability: 500, maxDurability: 500, ammo: 100, ammoType: 'ammo_556' },
+          { itemId: 'c4', count: 2 },
+          { itemId: 'ammo_556_exp', count: 64 },
+          { itemId: 'scrap', count: 300 },
+          { itemId: 'tech_trash', count: 8 },
+          { itemId: 'hqm', count: 45 },
+          null, null, null, null, null, null,
+        ],
+      });
+      makeCrate(`${m.id}_c1`, 'elite_crate', m.x - 10, rigY + 0.45, m.z - 10);
+      makeCrate(`${m.id}_c2`, 'military_crate', m.x + 12, rigY + 0.45, m.z - 10);
+      makeCrate(`${m.id}_c3`, 'military_crate', m.x, rigY + 0.45, m.z + 12);
     }
   }
 
-  return { group, colliders, walkables, deployables, radiationZones, bunkerDoors, rotatingBeacons };
+  return { group, colliders, walkables, deployables, radiationZones, bunkerDoors, rotatingBeacons, vendorPositions };
 }

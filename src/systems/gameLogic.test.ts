@@ -129,10 +129,10 @@ import { stepSurvival } from './survival';
 import { getRiverMask, WORLD_SIZE, HALF_WORLD } from '../world/terrainMath';
 import { PlayerVitals } from '../types/game';
 
-test('terrainMath: deterministic 1560m island, 7 monuments, rivers, grid labels, valid dry beach spawn', () => {
+test('terrainMath: deterministic 1560m island, 14 monuments, rivers, grid labels, valid dry beach spawn', () => {
   const sites = generateMonumentSites(2026);
   assert.equal(WORLD_SIZE, 1560);
-  assert.equal(sites.length, 7);
+  assert.equal(sites.length, 14);
   assert.equal(getTerrainHeight(0, 0, 2026, sites), getTerrainHeight(0, 0, 2026, sites));
   assert.equal(getGridLabel(-HALF_WORLD + 10, -HALF_WORLD + 10), 'A1');
   assert.equal(getGridLabel(HALF_WORLD - 10, HALF_WORLD - 10), 'J10');

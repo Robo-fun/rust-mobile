@@ -12,6 +12,7 @@ import { InventoryModal } from './ui/InventoryModal';
 import { MapModal } from './ui/MapModal';
 import { RadialMenu } from './ui/RadialMenu';
 import { SettingsModal } from './ui/SettingsModal';
+import { ShopModal } from './ui/ShopModal';
 import { TitleScreen } from './ui/TitleScreen';
 
 type ActiveModal = 'none' | 'inventory' | 'craft' | 'tech' | 'map' | 'console' | 'settings';
@@ -201,6 +202,9 @@ function RustMobileApp() {
           onJump={() => engineRef.current?.jumpAction()}
           onReload={() => engineRef.current?.reloadAction()}
           onInteract={() => engineRef.current?.interactAction()}
+          onVehicleLift={(val) => engineRef.current?.setVehicleLift(val)}
+          onRefuelVehicle={() => engineRef.current?.refuelActiveVehicle()}
+          onExitVehicle={() => engineRef.current?.exitVehicle()}
         />
       )}
 
@@ -288,6 +292,16 @@ function RustMobileApp() {
           wrongFlash={snap.codeLockPrompt.wrongFlash}
           onSubmit={(pin) => engineRef.current?.submitCodeLock(pin)}
           onClose={() => engineRef.current?.closeCodeLock()}
+        />
+      )}
+
+      {/* Safe Zone Vending Machine Shop Modal */}
+      {snap?.phase === 'playing' && snap.shopKind && (
+        <ShopModal
+          snap={snap}
+          kind={snap.shopKind}
+          onBuy={(offer) => engineRef.current?.buyShopOffer(offer)}
+          onClose={() => engineRef.current?.closeShop()}
         />
       )}
 

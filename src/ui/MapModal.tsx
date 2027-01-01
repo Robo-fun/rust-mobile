@@ -162,9 +162,30 @@ export const MapModal: React.FC<MapModalProps> = ({ snap, onToggleMarker, onClos
               const nearPlayer = Math.hypot(px - mx, pz - mz) < 15;
               const playerBelow = pz >= mz;
               // Default placement: push edge monuments inward & flip away from nearby player arrow
-              let placeAbove = m.type === 'harbor' || m.type === 'lighthouse' || m.type === 'gas_station';
+              let placeAbove =
+                m.type === 'harbor' ||
+                m.type === 'lighthouse' ||
+                m.type === 'gas_station' ||
+                m.type === 'oil_rig';
               if (nearPlayer) placeAbove = playerBelow;
-              const shortName = m.name.split(' (')[0];
+              const shortNameMap: Record<string, string> = {
+                outpost: 'Outpost',
+                bandit_camp: 'Бандиты',
+                satellite: 'Спутник',
+                power_plant: 'ТЭЦ',
+                train_yard: 'Депо',
+                airfield: 'Аэро',
+                supermarket: 'Маркет',
+                gas_station: 'Заправка',
+                lighthouse: 'Маяк',
+                launch_site: 'Космодром',
+                oil_rig: 'Вышка',
+                warehouse: 'Склад',
+                harbor: 'Порт',
+                dome: 'Сфера',
+              };
+              const shortName = shortNameMap[m.type] ?? m.name.split(' (')[0];
+              const dotColor = m.safeZone ? '#52b852' : m.radiation > 0 ? '#cd412b' : '#d9822b';
               return (
                 <div
                   key={m.id}
@@ -172,12 +193,12 @@ export const MapModal: React.FC<MapModalProps> = ({ snap, onToggleMarker, onClos
                   className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-1/2"
                 >
                   <div
-                    className="h-3 w-3 rounded-full border-2 border-white shadow-md"
-                    style={{ backgroundColor: m.radiation > 0 ? '#cd412b' : '#d9822b' }}
+                    className="h-2.5 w-2.5 rounded-full border border-white shadow-md"
+                    style={{ backgroundColor: dotColor }}
                   />
                   <div
-                    className={`absolute left-1/2 z-15 -translate-x-1/2 whitespace-nowrap rounded-[3px] border border-[#d6c6ae]/40 bg-[#14120f]/92 px-1.5 py-0.5 text-[9px] font-extrabold leading-none tracking-wide uppercase text-[#ede6da] shadow-lg sm:text-[10px] ${
-                      placeAbove ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
+                    className={`absolute left-1/2 z-15 -translate-x-1/2 whitespace-nowrap rounded-[2px] border border-[#d6c6ae]/35 bg-[#14120f]/90 px-1 py-[1px] text-[7.5px] font-extrabold leading-none tracking-wide uppercase text-[#ede6da] shadow sm:text-[9px] ${
+                      placeAbove ? 'bottom-full mb-1' : 'top-full mt-1'
                     }`}
                   >
                     {shortName}
@@ -273,6 +294,7 @@ export const MapModal: React.FC<MapModalProps> = ({ snap, onToggleMarker, onClos
               Легенда
             </div>
             <div className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-full bg-[#fff200]" /> Вы</div>
+            <div className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-full bg-[#52b852]" /> Сейф-зона (Лавка)</div>
             <div className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-full bg-[#cd412b]" /> РТ (Радиация)</div>
             <div className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-full bg-[#d9822b]" /> РТ / Перераб.</div>
             <div className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-sm bg-[#2b6f94]" /> Реки и озеро</div>

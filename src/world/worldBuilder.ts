@@ -395,120 +395,108 @@ export function buildProceduralWorld(
   const decorGroup = new THREE.Group();
   const grassUniforms = { uTime: { value: 0 } };
 
-  // ===== 1. TERRAIN MESH (Clean stylized low-poly facets — Firewatch / BattleBit / Valheim-clean) =====
+  // ===== 1. TERRAIN MESH (Smooth indexed per-vertex biome splatting + Poly Haven CC0 PBR textures!) =====
   const worldSpan = WORLD_SIZE + 260;
-  const segs = 136;
-  const baseGeo = new THREE.PlaneGeometry(worldSpan, worldSpan, segs, segs);
-  baseGeo.rotateX(-Math.PI / 2);
-
-  const bPos = baseGeo.attributes.position as THREE.BufferAttribute;
-  for (let i = 0; i < bPos.count; i++) {
-    const x = bPos.getX(i);
-    const z = bPos.getZ(i);
-    bPos.setY(i, getTerrainHeight(x, z, seed, sites));
-  }
-
-  // Convert to non-indexed so every triangle gets ONE solid crisp flat-shaded color
-  const geo = baseGeo.toNonIndexed();
-  baseGeo.dispose();
+  const segs = 160;
+  const geo = new THREE.PlaneGeometry(worldSpan, worldSpan, segs, segs);
+  geo.rotateX(-Math.PI / 2);
 
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
   const splatA = new Float32Array(pos.count * 4); // x=grass, y=sand, z=desert, w=snow
-  const splatB = new Float32Array(pos.count * 2); // x=rock, y=road
+  const splatB = new Float32Array(pos.count * 2); // x=rock, y=roadShoulder
 
-  // Calibrated slightly deeper albedos so under warm midday sunlight (1.85) + ACES 1.0
-  // the rendered screen colors match warm golden beach (#E6CFA0->#D9BE89), juicy greens (#6B9B4F/#598741/#7EAD59), etc.
-  const cBeachA = new THREE.Color('#CBA568');
-  const cBeachB = new THREE.Color('#B88F52');
-  const cBeachWet = new THREE.Color('#96703D');
-  const cGrassA = new THREE.Color('#4B7A34');
-  const cGrassB = new THREE.Color('#3B6628');
-  const cGrassC = new THREE.Color('#5E8F3E');
-  const cDesertA = new THREE.Color('#B87F46');
-  const cDesertB = new THREE.Color('#9C6534');
-  const cSnowA = new THREE.Color('#B8CBE0');
-  const cSnowB = new THREE.Color('#9AB2CC');
-  const cRockA = new THREE.Color('#565E68');
-  const cRockB = new THREE.Color('#414952');
+  const cBeachA = new THREE.Color('#D4B47A');
+  const cBeachB = new THREE.Color('#BF9B60');
+  const cBeachWet = new THREE.Color('#926E3C');
+  const cGrassA = new THREE.Color('#538239');
+  const cGrassB = new THREE.Color('#426E2B');
+  const cGrassC = new THREE.Color('#669644');
+  const cDesertA = new THREE.Color('#C48A50');
+  const cDesertB = new THREE.Color('#A8703B');
+  const cSnowA = new THREE.Color('#C9D8E8');
+  const cSnowB = new THREE.Color('#ACC1D8');
+  const cRockA = new THREE.Color('#656D76');
+  const cRockB = new THREE.Color('#4D555E');
   const cSeabed = new THREE.Color('#A88E5B');
-  const cRiverBank = new THREE.Color('#8F764A');
-  const cRoad = new THREE.Color('#494F57');
-  const cRoadEdge = new THREE.Color('#646864');
-  const triCol = new THREE.Color();
+  const cRiverBank = new THREE.Color('#8E7448');
+  const cGravel = new THREE.Color('#787266');
+  const vCol = new THREE.Color();
 
-  for (let i = 0; i < pos.count; i += 3) {
-    const cx = (pos.getX(i) + pos.getX(i + 1) + pos.getX(i + 2)) / 3;
-    const cy = (pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2)) / 3;
-    const cz = (pos.getZ(i) + pos.getZ(i + 1) + pos.getZ(i + 2)) / 3;
+  // Compute elevation + smooth per-vertex biome weights (ZERO jagged diagonal triangle edges!)
+  for (let i = 0; i < pos.count; i++) {
+    const vx = pos.getX(i);
+    const vz = pos.getZ(i);
+    const vy = getTerrainHeight(vx, vz, seed, sites);
+    pos.setY(i, vy);
 
-    const biome = getBiomeAt(cx, cz, cy, seed);
-    const roadM = getRoadMask(cx, cz);
-    const rivM = getRiverMask(cx, cz);
-    const slope = getTerrainSlope(cx, cz, seed, sites);
-    const patch = fbm2D(cx * 0.014, cz * 0.014, seed + 88, 2);
-    const cellJitter = Math.sin(cx * 0.37 + cz * 0.29 + seed) * 0.5 + 0.5;
+    const biome = getBiomeAt(vx, vz, vy, seed);
+    const roadM = getRoadMask(vx, vz);
+    const rivM = getRiverMask(vx, vz);
+    const slope = getTerrainSlope(vx, vz, seed, sites);
+    const patch = fbm2D(vx * 0.014, vz * 0.014, seed + 88, 2);
+    const warp = fbm2D(vx * 0.025, vz * 0.025, seed + 17, 2) * 0.5 + 0.5;
 
-    let wGrass = 0, wSand = 0, wDesert = 0, wSnow = 0, wRock = 0, wRoad = 0;
-    if (cy < -0.35) {
-      triCol.copy(cSeabed);
+    let wGrass = 0, wSand = 0, wDesert = 0, wSnow = 0, wRock = 0, wRoadShoulder = 0;
+    if (vy < -0.35) {
+      vCol.copy(cSeabed);
       wSand = 1;
     } else if (biome === 'beach') {
-      triCol.copy(cellJitter > 0.48 ? cBeachA : cBeachB);
-      if (cy < 1.8) {
-        triCol.lerp(cBeachWet, Math.max(0, Math.min(1, (1.8 - cy) / 1.8)) * 0.72);
+      vCol.copy(cBeachA).lerp(cBeachB, warp * 0.7);
+      if (vy < 1.9) {
+        vCol.lerp(cBeachWet, Math.max(0, Math.min(1, (1.9 - vy) / 1.9)) * 0.7);
       }
       wSand = 1;
     } else if (biome === 'desert') {
-      triCol.copy(patch > 0.05 || cellJitter > 0.58 ? cDesertA : cDesertB);
-      wDesert = 1;
+      vCol.copy(cDesertA).lerp(cDesertB, warp * 0.6);
+      // Softly blend desert edge into beach sand
+      if (vy < 8.5) {
+        const bT = Math.max(0, Math.min(1, (8.5 - vy) / 2.9));
+        wSand = bT * 0.6;
+        wDesert = 1 - wSand;
+      } else {
+        wDesert = 1;
+      }
     } else if (biome === 'snow') {
-      triCol.copy(patch > -0.05 && cellJitter > 0.35 ? cSnowA : cSnowB);
+      vCol.copy(cSnowA).lerp(cSnowB, warp * 0.5);
       wSnow = 1;
     } else {
-      if (patch > 0.2 || (patch > -0.08 && cellJitter > 0.68)) {
-        triCol.copy(cGrassC);
-      } else if (patch < -0.18 || cellJitter < 0.28) {
-        triCol.copy(cGrassB);
+      vCol.copy(patch > 0.14 ? cGrassC : patch < -0.14 ? cGrassB : cGrassA);
+      if (vy < 7.8) {
+        const bT = Math.max(0, Math.min(1, (7.8 - vy) / 2.2));
+        wSand = bT * 0.75;
+        wGrass = 1 - wSand;
+        vCol.lerp(cBeachA, wSand * 0.65);
       } else {
-        triCol.copy(cGrassA);
+        wGrass = 1;
       }
-      wGrass = 1;
     }
 
-    if (rivM > 0.12 && cy > -0.5 && cy < 4.2) {
-      const t = Math.min(1, rivM * 0.75);
-      triCol.lerp(cRiverBank, t);
+    if (rivM > 0.08 && vy > -0.6 && vy < 4.5) {
+      const t = Math.min(1, rivM * 0.8);
+      vCol.lerp(cRiverBank, t);
       wSand = Math.max(wSand, t);
     }
 
-    if (slope > 0.27 && cy > 1.3) {
-      wRock = Math.min(1, (slope - 0.27) / 0.2);
-      triCol.lerp(cellJitter > 0.5 ? cRockA : cRockB, wRock);
+    if (slope > 0.24 && vy > 1.2) {
+      wRock = Math.max(0, Math.min(1, (slope - 0.24) / 0.22));
+      vCol.lerp(warp > 0.5 ? cRockA : cRockB, wRock);
     }
 
-    if (roadM > 0.12 && cy > 1.2) {
-      wRoad = Math.min(1, roadM * 0.96);
-      triCol.lerp(roadM > 0.62 ? cRoad : cRoadEdge, wRoad);
+    if (roadM > 0.05 && vy > 1.2) {
+      wRoadShoulder = Math.min(1, roadM * 0.85);
+      vCol.lerp(cGravel, wRoadShoulder * 0.7);
     }
 
-    const lum = 0.96 + cellJitter * 0.08;
-    const r = triCol.r * lum;
-    const g = triCol.g * lum;
-    const b = triCol.b * lum;
-
-    for (let k = 0; k < 3; k++) {
-      const vi = i + k;
-      colors[vi * 3] = r;
-      colors[vi * 3 + 1] = g;
-      colors[vi * 3 + 2] = b;
-      splatA[vi * 4] = wGrass;
-      splatA[vi * 4 + 1] = wSand;
-      splatA[vi * 4 + 2] = wDesert;
-      splatA[vi * 4 + 3] = wSnow;
-      splatB[vi * 2] = wRock;
-      splatB[vi * 2 + 1] = wRoad;
-    }
+    colors[i * 3] = vCol.r;
+    colors[i * 3 + 1] = vCol.g;
+    colors[i * 3 + 2] = vCol.b;
+    splatA[i * 4] = wGrass;
+    splatA[i * 4 + 1] = wSand;
+    splatA[i * 4 + 2] = wDesert;
+    splatA[i * 4 + 3] = wSnow;
+    splatB[i * 2] = wRock;
+    splatB[i * 2 + 1] = wRoadShoulder;
   }
 
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -516,7 +504,7 @@ export function buildProceduralWorld(
   geo.setAttribute('aSplatB', new THREE.BufferAttribute(splatB, 2));
   geo.computeVertexNormals();
 
-  // Seamless CC0 Poly Haven terrain textures (512×512 JPG, ~327 KB total!)
+  // Seamless CC0 Poly Haven terrain textures (512×512 JPG)
   const loadGroundTex = (fname: string): THREE.Texture | null => {
     if (typeof window === 'undefined') return null;
     const base = (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || '/';
@@ -524,6 +512,7 @@ export function buildProceduralWorld(
     const t = new THREE.TextureLoader().load(`${cleanBase}textures/${fname}`);
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 4;
     disposables.push(t);
     return t;
   };
@@ -537,9 +526,9 @@ export function buildProceduralWorld(
   const terrainMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     flatShading: false,
-    roughness: 0.92,
+    roughness: 0.94,
     metalness: 0.0,
-    envMapIntensity: 0.16,
+    envMapIntensity: 0.14,
   });
   if (tGrass && tSand && tDesert && tSnow && tRock && tRoad) {
     terrainMat.onBeforeCompile = (shader) => {
@@ -583,19 +572,25 @@ export function buildProceduralWorld(
            varying vec3 vTerrainWorldPos;`
         )
         .replace(
-          '#include <map_fragment>',
-          `#include <map_fragment>
-           vec2 tuv = vTerrainWorldPos.xz * 0.09;
+          '#include <color_fragment>',
+          `#include <color_fragment>
+           // Dual-scale world-space tiling breaks repetition while keeping crisp photo detail up close!
+           vec2 uvNear = vTerrainWorldPos.xz * 0.16;
+           vec2 uvFar  = vTerrainWorldPos.xz * 0.032;
            float tot = max(0.0001, vSplatA.x + vSplatA.y + vSplatA.z + vSplatA.w);
            vec4 wNorm = vSplatA / tot;
-           vec3 colTex = texture2D(uTexGrass, tuv).rgb * wNorm.x
-                       + texture2D(uTexSand, tuv * 1.15).rgb * wNorm.y
-                       + texture2D(uTexDesert, tuv * 0.85).rgb * wNorm.z
-                       + texture2D(uTexSnow, tuv * 0.7).rgb * wNorm.w;
-           colTex = mix(colTex, texture2D(uTexRock, tuv * 0.95).rgb, clamp(vSplatB.x, 0.0, 1.0));
-           colTex = mix(colTex, texture2D(uTexRoad, tuv * 1.6).rgb, clamp(vSplatB.y, 0.0, 1.0));
-           // Blend real CC0 photo detail cleanly with biome tint vertex color
-           diffuseColor.rgb = mix(diffuseColor.rgb, colTex * (0.8 + diffuseColor.rgb * 0.4), 0.78);`
+           vec3 cGrass  = mix(texture2D(uTexGrass, uvNear).rgb,  texture2D(uTexGrass, uvFar).rgb,  0.30);
+           vec3 cSand   = mix(texture2D(uTexSand, uvNear).rgb,   texture2D(uTexSand, uvFar).rgb,   0.30);
+           vec3 cDesert = mix(texture2D(uTexDesert, uvNear).rgb, texture2D(uTexDesert, uvFar).rgb, 0.30);
+           vec3 cSnow   = mix(texture2D(uTexSnow, uvNear).rgb,   texture2D(uTexSnow, uvFar).rgb,   0.26);
+           vec3 cRock   = mix(texture2D(uTexRock, uvNear).rgb,   texture2D(uTexRock, uvFar).rgb,   0.30);
+           // Enhance green grass vibrancy & micro-contrast so forest biome looks lush rather than flat olive
+           cGrass *= vec3(0.90, 1.05, 0.80);
+           vec3 colTex = cGrass * wNorm.x + cSand * wNorm.y + cDesert * wNorm.z + cSnow * wNorm.w;
+           colTex = mix(colTex, cRock, clamp(vSplatB.x, 0.0, 1.0));
+           colTex = mix(colTex, texture2D(uTexRoad, uvNear * 1.1).rgb * 0.92, clamp(vSplatB.y * 0.40, 0.0, 0.40));
+           // Rich blended ground: crisp real CC0 texture detail tinted gently by biome color
+           diffuseColor.rgb = mix(diffuseColor.rgb, colTex * mix(vec3(1.0), diffuseColor.rgb * 1.38, 0.30), 0.93);`
         );
     };
   }
@@ -603,6 +598,140 @@ export function buildProceduralWorld(
   const terrainMesh = new THREE.Mesh(geo, terrainMat);
   terrainMesh.receiveShadow = true;
   disposables.push(geo, terrainMat);
+
+  // ===== 1B. SMOOTH CURVED ASPHALT ROAD RIBBON WITH EMBANKMENT SKIRT (Zero clipping / zero zigzag!) =====
+  const buildSmoothRoadRibbon = (
+    points: Array<{ x: number; z: number }>,
+    halfWidth: number,
+    closed: boolean
+  ) => {
+    const verts: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    const count = points.length;
+    const skirtW = 1.65;
+    let distAcc = 0;
+
+    for (let i = 0; i < count; i++) {
+      const p = points[i];
+      const prev = points[closed ? (i - 1 + count) % count : Math.max(0, i - 1)];
+      const next = points[closed ? (i + 1) % count : Math.min(count - 1, i + 1)];
+      if (i > 0) distAcc += Math.hypot(p.x - prev.x, p.z - prev.z);
+
+      let tx = next.x - prev.x;
+      let tz = next.z - prev.z;
+      const tLen = Math.hypot(tx, tz) || 1;
+      tx /= tLen;
+      tz /= tLen;
+      const nx = -tz;
+      const nz = tx;
+
+      const lox = p.x - nx * (halfWidth + skirtW);
+      const loz = p.z - nz * (halfWidth + skirtW);
+      const lx = p.x - nx * halfWidth;
+      const lz = p.z - nz * halfWidth;
+      const rx = p.x + nx * halfWidth;
+      const rz = p.z + nz * halfWidth;
+      const rox = p.x + nx * (halfWidth + skirtW);
+      const roz = p.z + nz * (halfWidth + skirtW);
+
+      const cy = Math.max(WATER_LEVEL + 0.55, getTerrainHeight(p.x, p.z, seed, sites));
+      const ly = Math.max(WATER_LEVEL + 0.45, getTerrainHeight(lx, lz, seed, sites));
+      const ry = Math.max(WATER_LEVEL + 0.45, getTerrainHeight(rx, rz, seed, sites));
+      const loy = Math.max(WATER_LEVEL + 0.1, getTerrainHeight(lox, loz, seed, sites));
+      const roy = Math.max(WATER_LEVEL + 0.1, getTerrainHeight(rox, roz, seed, sites));
+
+      // Keep road crown comfortably above coarse terrain grid triangles
+      const deckY = Math.max(cy, ly, ry) + 0.72;
+      const uvV = distAcc * 0.08;
+
+      verts.push(lox, loy - 0.55, loz);
+      verts.push(lx, deckY - 0.04, lz);
+      verts.push(p.x, deckY + 0.04, p.z);
+      verts.push(rx, deckY - 0.04, rz);
+      verts.push(rox, roy - 0.55, roz);
+
+      uvs.push(0.0, uvV, 0.09, uvV, 0.5, uvV, 0.91, uvV, 1.0, uvV);
+    }
+
+    const segCount = closed ? count : count - 1;
+    for (let i = 0; i < segCount; i++) {
+      const a = i * 5;
+      const b = ((i + 1) % count) * 5;
+      for (let k = 0; k < 4; k++) {
+        indices.push(a + k, a + k + 1, b + k, a + k + 1, b + k + 1, b + k);
+      }
+    }
+
+    const rGeo = new THREE.BufferGeometry();
+    rGeo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+    rGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    rGeo.setIndex(indices);
+    rGeo.computeVertexNormals();
+    return rGeo;
+  };
+
+  // Build crisp asphalt road material with dashed center line using Poly Haven asphalt_road.jpg + procedural stripe overlay
+  const roadMat = new THREE.MeshStandardMaterial({
+    map: tRoad ?? undefined,
+    color: 0xffffff,
+    roughness: 0.92,
+    metalness: 0.02,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+  roadMat.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vRoadUv;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvRoadUv = uv;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vRoadUv;')
+      .replace(
+        '#include <color_fragment>',
+        `#include <color_fragment>
+         // Dark worn asphalt edge fade + crisp dashed yellow center stripe
+         float edgeD = abs(vRoadUv.x - 0.5) * 2.0;
+         float gravelEdge = smoothstep(0.78, 1.0, edgeD);
+         diffuseColor.rgb = mix(diffuseColor.rgb * 0.72, vec3(0.32, 0.29, 0.24), gravelEdge * 0.85);
+         float whiteLine = smoothstep(0.035, 0.015, abs(edgeD - 0.72));
+         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.76, 0.70), whiteLine * 0.55);
+         float dash = step(0.45, fract(vRoadUv.y * 0.85));
+         float centerLine = smoothstep(0.04, 0.015, abs(vRoadUv.x - 0.5)) * dash;
+         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.86, 0.70, 0.24), centerLine * 0.85);`
+      );
+  };
+  disposables.push(roadMat);
+
+  // Ring road points (144 smooth segments all around the island!)
+  const ringPts: Array<{ x: number; z: number }> = [];
+  for (let i = 0; i < 144; i++) {
+    const ang = (i / 144) * Math.PI * 2;
+    const wobble = Math.sin(ang * 3 + 0.6) * 26 + Math.cos(ang * 5 - 0.8) * 14;
+    const r = RING_ROAD_RADIUS + wobble;
+    ringPts.push({ x: Math.cos(ang) * r, z: Math.sin(ang) * r });
+  }
+  const ringRoadGeo = buildSmoothRoadRibbon(ringPts, 6.2, true);
+  const ringRoadMesh = new THREE.Mesh(ringRoadGeo, roadMat);
+  ringRoadMesh.receiveShadow = true;
+  decorGroup.add(ringRoadMesh);
+  disposables.push(ringRoadGeo);
+
+  // Curved connector road from ring road out to Harbor pier
+  const harborAng = 0.55;
+  const harborWobble = Math.sin(harborAng * 3 + 0.6) * 26 + Math.cos(harborAng * 5 - 0.8) * 14;
+  const connPts: Array<{ x: number; z: number }> = [];
+  for (let i = 0; i <= 24; i++) {
+    const t = i / 24;
+    const r = (RING_ROAD_RADIUS + harborWobble - 2) * (1 - t) + 468 * t;
+    connPts.push({ x: Math.cos(harborAng) * r, z: Math.sin(harborAng) * r });
+  }
+  const connRoadGeo = buildSmoothRoadRibbon(connPts, 5.2, false);
+  const connRoadMesh = new THREE.Mesh(connRoadGeo, roadMat);
+  connRoadMesh.receiveShadow = true;
+  decorGroup.add(connRoadMesh);
+  disposables.push(connRoadGeo);
 
   // Bake a compact 128×128 terrain heightmap for real animated shoreline surf foam
   const hmRes = 128;
