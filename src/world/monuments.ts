@@ -39,20 +39,32 @@ export function buildMonuments(
   const bunkerDoors = new Map<string, { mesh: THREE.Object3D; info: MonumentInfo; opened: boolean }>();
   const rotatingBeacons: THREE.Object3D[] = [];
 
+  const loadMonTex = (fname: string, rx = 3, ry = 3): THREE.Texture | null => {
+    if (typeof window === 'undefined') return null;
+    const base = (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || '/';
+    const cleanBase = base.endsWith('/') ? base : `${base}/`;
+    const t = new THREE.TextureLoader().load(`${cleanBase}textures/${fname}`);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(rx, ry);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  };
+
   const concreteMat = new THREE.MeshStandardMaterial({
-    map: tex.concreteColor,
+    map: loadMonTex('concrete_pad.jpg', 3, 3) ?? tex.concreteColor,
     color: 0xffffff,
     roughness: 0.9,
     metalness: 0.04,
   });
   const asphaltMat = new THREE.MeshStandardMaterial({
-    map: tex.asphaltColor,
+    map: loadMonTex('asphalt_road.jpg', 4, 4) ?? tex.asphaltColor,
     color: 0xffffff,
     roughness: 0.94,
     metalness: 0.02,
   });
   const rustSteelMat = new THREE.MeshStandardMaterial({
-    color: 0x6b4532,
+    map: loadMonTex('metal_rust.jpg', 2, 2),
+    color: 0x9c6e58,
     roughness: 0.68,
     metalness: 0.52,
   });
@@ -994,6 +1006,36 @@ export function buildMonuments(
         hp: 9999, maxHp: 9999, ownerId: 'world', placedAt: 0, lastDamagedAt: 0, inventory: new Array(2).fill(null),
       });
 
+      // Military truck & camp tent accents at Launch Site
+      const truck = cloneNormalizedModel('m939_truck', {
+        targetMaxXZ: 7.5,
+        alignFloor: true,
+        centerXZ: true,
+        castShadow: true,
+        receiveShadow: true,
+        cloneMaterials: true,
+      });
+      if (truck) {
+        truck.group.position.set(16, 0.2, 6);
+        truck.group.rotation.y = -0.35;
+        mg.add(truck.group);
+        truck.group.updateMatrixWorld(true);
+        colliders.push(new THREE.Box3().setFromObject(truck.group));
+      }
+      const tent = cloneNormalizedModel('canvas_tent', {
+        targetMaxXZ: 4.8,
+        alignFloor: true,
+        centerXZ: true,
+        castShadow: true,
+        receiveShadow: true,
+        cloneMaterials: true,
+      });
+      if (tent) {
+        tent.group.position.set(-18, 0.2, 14);
+        tent.group.rotation.y = 0.5;
+        mg.add(tent.group);
+      }
+
       makeCrate(`${m.id}_c1`, 'elite_crate', m.x + 12, m.y + 0.3, m.z + 14);
       makeCrate(`${m.id}_c2`, 'elite_crate', m.x - 14, m.y + 0.3, m.z - 6);
       makeCrate(`${m.id}_c3`, 'military_crate', m.x - 5, m.y + 0.3, m.z + 11);
@@ -1030,10 +1072,25 @@ export function buildMonuments(
       addContainer(12, 0.5, -9, containerOrange, 0xe09652, Math.PI / 2);
       addContainer(15.2, 0.5, -9, containerBlue, 0x5c96bd, Math.PI / 2);
 
-      // Harbor tower crane
-      addBox(mg, 2.2, 18, 2.2, 2, 0.4, -10, yellowMat, true);
-      addBox(mg, 22, 1.3, 1.5, 6, 17.5, -10, yellowMat, false);
-      addBox(mg, 4, 2.2, 2.5, -4, 17.2, -10, darkMetalMat, false);
+      // Harbor tower crane (GLB Factory Crane with procedural fallback)
+      const craneGlb = cloneNormalizedModel('factory_crane', {
+        targetHeight: 19,
+        alignFloor: true,
+        centerXZ: true,
+        castShadow: true,
+        receiveShadow: true,
+        cloneMaterials: true,
+      });
+      if (craneGlb) {
+        craneGlb.group.position.set(4, 0.4, -10);
+        mg.add(craneGlb.group);
+        craneGlb.group.updateMatrixWorld(true);
+        colliders.push(new THREE.Box3(new THREE.Vector3(m.x + 2, m.y, m.z - 12), new THREE.Vector3(m.x + 6, m.y + 18, m.z - 8)));
+      } else {
+        addBox(mg, 2.2, 18, 2.2, 2, 0.4, -10, yellowMat, true);
+        addBox(mg, 22, 1.3, 1.5, 6, 17.5, -10, yellowMat, false);
+        addBox(mg, 4, 2.2, 2.5, -4, 17.2, -10, darkMetalMat, false);
+      }
 
       // Harbor cargo shed
       addBox(mg, 14, 4.8, 0.5, -9, 0.4, 10, concreteMat, true);
@@ -1041,17 +1098,31 @@ export function buildMonuments(
       addBox(mg, 0.5, 4.8, 8.5, -2.2, 0.4, 6, concreteMat, true);
       addBox(mg, 14.6, 0.5, 9.2, -9, 5.2, 6, darkMetalMat, false);
 
-      // Docked rusty cargo boat silhouette beside pier
-      const boat = new THREE.Group();
-      boat.position.set(16, -0.2, 12);
-      const hull = new THREE.Mesh(new THREE.BoxGeometry(6.5, 2.8, 16), rustSteelMat);
-      hull.position.y = 1.4;
-      hull.castShadow = true;
-      boat.add(hull);
-      const wheelhouse = new THREE.Mesh(new THREE.BoxGeometry(4.2, 3.2, 4.2), creamMat);
-      wheelhouse.position.set(0, 4.4, -4);
-      boat.add(wheelhouse);
-      mg.add(boat);
+      // Docked cargo ship beside pier (GLB Cargo Ship with procedural fallback)
+      const shipGlb = cloneNormalizedModel('cargo_ship', {
+        targetMaxXZ: 24,
+        alignFloor: true,
+        centerXZ: true,
+        castShadow: true,
+        receiveShadow: true,
+        cloneMaterials: true,
+      });
+      if (shipGlb) {
+        shipGlb.group.position.set(18, -0.4, 12);
+        shipGlb.group.rotation.y = Math.PI * 0.08;
+        mg.add(shipGlb.group);
+      } else {
+        const boat = new THREE.Group();
+        boat.position.set(16, -0.2, 12);
+        const hull = new THREE.Mesh(new THREE.BoxGeometry(6.5, 2.8, 16), rustSteelMat);
+        hull.position.y = 1.4;
+        hull.castShadow = true;
+        boat.add(hull);
+        const wheelhouse = new THREE.Mesh(new THREE.BoxGeometry(4.2, 3.2, 4.2), creamMat);
+        wheelhouse.position.set(0, 4.4, -4);
+        boat.add(wheelhouse);
+        mg.add(boat);
+      }
 
       makeCrate(`${m.id}_c1`, 'military_crate', m.x - 9, m.y + 0.5, m.z + 6);
       makeCrate(`${m.id}_c2`, 'loot_crate', m.x - 4, m.y + 0.5, m.z - 4.5);

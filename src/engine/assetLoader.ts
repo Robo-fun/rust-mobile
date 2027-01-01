@@ -7,17 +7,29 @@ export const MODEL_MANIFEST = {
   bear: 'Black bear by Poly by Google - 56ym_pyVnel.glb',
   wolf: 'Wolf by Quaternius - P1gU3Qkr9r.glb',
   man: 'Man by Quaternius - HMnuH5geEG.glb',
+  boar: 'Boar.glb',
+  deer: 'Deer.glb',
+  horse: 'Horse.glb',
+  chicken: 'Chicken.glb',
 
   // Nature & Gathering
   tree_pine: 'Pine.glb',
   tree_common: 'Tree.glb',
+  palm_tree: 'Palm Tree.glb',
+  cactus: 'Cactus.glb',
   rock_stone: 'Rock Medium.glb',
   rock_metal: 'Rock Medium-s1OJ3bBzqc.glb',
   rock_sulfur: 'Rock Medium-JQxF95498B.glb',
   plant_hemp: 'Plant.glb',
+  pumpkin: 'Pumpkin.glb',
+  corn: 'Corn.glb',
+  potato: 'Potato.glb',
+  berry_bush: 'Berry Bush.glb',
   mushroom: 'Mushroom.glb',
   tall_grass: 'Tall Grass.glb',
   bush: 'Bush.glb',
+  fern: 'Fern.glb',
+  fallen_log: 'Fallen Log.glb',
   barrel: 'Barrel 1.glb',
 
   // Props & Monuments
@@ -25,24 +37,56 @@ export const MODEL_MANIFEST = {
   crate_loot: 'Crate 1.glb',
   crate_mil: 'Crate 2.glb',
   broken_car: 'Broken Car by Quaternius - Y67erogmR9.glb',
+  m939_truck: 'M939 Truck.glb',
   shipping_container: 'Shipping Container by Clint Chilcott - dlBoC4Wkzp2.glb',
   stone_wall: 'Stone Wall by Quaternius - tdeAOh3LQV.glb',
+  cargo_ship: 'Cargo Ship.glb',
+  factory_crane: 'Factory Crane.glb',
+  canvas_tent: 'Canvas Tent.glb',
+  storage_tank: 'Storage Tank.glb',
+  ladder: 'Ladder.glb',
+
+  // Deployables & Base
   fire_pit: 'Fire Pit 1.glb',
   table: 'Table 1.glb',
+  bedroll: 'Bedroll.glb',
+  bed: 'Bed.glb',
+  workbench: 'Workbench.glb',
+  workbench_anvil: 'Workbench Anvil.glb',
+  stove: 'Stove.glb',
+  generator: 'Generator.glb',
+  solar_panel: 'Solar Panel.glb',
+  windmill: 'Windmill.glb',
+  battery: 'Battery.glb',
+  turret: 'Turret.glb',
+  bear_trap: 'Bear Trap.glb',
+  spike_trap: 'Spike Trap.glb',
+  backpack: 'Backpack.glb',
+  ceiling_lamp: 'Ceiling Lamp.glb',
 
   // Building
   wood_frame: 'Wood Base 1.glb',
   wood_doorway: 'Wood Doorway 1.glb',
 
-  // FPS Weapons & Tools
+  // FPS Weapons, Tools & Medical
   fps_akm: 'Fps Rig AKM.glb',
   fps_glock: 'Fps Rig.glb',
   shotgun: 'Mossberg 590A1.glb',
   axe: 'Axe 1.glb',
   pickaxe: 'Pickaxe 1.glb',
   knife: 'Combat Knife.glb',
+  sword: 'Sword.glb',
+  bow: 'Bow.glb',
+  spear: 'Spear.glb',
+  hammer: 'Hammer.glb',
+  stone_hammer: 'Stone Hammer.glb',
   torch: 'Torch 1.glb',
   c4: 'C4.glb',
+  grenade: 'Grenade.glb',
+  bandage: 'Bandage.glb',
+  first_aid_kit: 'First Aid Kit.glb',
+  health_pack: 'Health.glb',
+  gas_can: 'Gas Can.glb',
 } as const;
 
 export type ModelKey = keyof typeof MODEL_MANIFEST;
@@ -451,7 +495,7 @@ function findClipForCategory(
 ): THREE.AnimationClip | null {
   if (clips.length === 0) return null;
   const patterns: Record<AnimClipCategory, RegExp[]> = {
-    idle: [/^idle$/i, /\|.*idle$/i, /idle_2/i, /standing/i, /idle/i],
+    idle: [/^idle$/i, /\|.*idle$/i, /^static$/i, /idle_2/i, /standing/i, /idle/i],
     walk: [/^walk$/i, /\|.*walk$/i, /walk/i],
     run: [/gallop/i, /^run$/i, /\|.*run$/i, /run/i, /walk/i],
     attack: [/^attack$/i, /\|.*attack$/i, /punch/i, /slash/i, /bite/i, /attack/i],

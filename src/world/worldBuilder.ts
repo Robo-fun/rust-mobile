@@ -414,6 +414,8 @@ export function buildProceduralWorld(
 
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
+  const splatA = new Float32Array(pos.count * 4); // x=grass, y=sand, z=desert, w=snow
+  const splatB = new Float32Array(pos.count * 2); // x=rock, y=road
 
   // Calibrated slightly deeper albedos so under warm midday sunlight (1.85) + ACES 1.0
   // the rendered screen colors match warm golden beach (#E6CFA0->#D9BE89), juicy greens (#6B9B4F/#598741/#7EAD59), etc.
@@ -447,19 +449,23 @@ export function buildProceduralWorld(
     const patch = fbm2D(cx * 0.014, cz * 0.014, seed + 88, 2);
     const cellJitter = Math.sin(cx * 0.37 + cz * 0.29 + seed) * 0.5 + 0.5;
 
+    let wGrass = 0, wSand = 0, wDesert = 0, wSnow = 0, wRock = 0, wRoad = 0;
     if (cy < -0.35) {
       triCol.copy(cSeabed);
+      wSand = 1;
     } else if (biome === 'beach') {
       triCol.copy(cellJitter > 0.48 ? cBeachA : cBeachB);
       if (cy < 1.8) {
         triCol.lerp(cBeachWet, Math.max(0, Math.min(1, (1.8 - cy) / 1.8)) * 0.72);
       }
+      wSand = 1;
     } else if (biome === 'desert') {
       triCol.copy(patch > 0.05 || cellJitter > 0.58 ? cDesertA : cDesertB);
+      wDesert = 1;
     } else if (biome === 'snow') {
       triCol.copy(patch > -0.05 && cellJitter > 0.35 ? cSnowA : cSnowB);
+      wSnow = 1;
     } else {
-      // Crisp olive-emerald forest facets
       if (patch > 0.2 || (patch > -0.08 && cellJitter > 0.68)) {
         triCol.copy(cGrassC);
       } else if (patch < -0.18 || cellJitter < 0.28) {
@@ -467,44 +473,132 @@ export function buildProceduralWorld(
       } else {
         triCol.copy(cGrassA);
       }
+      wGrass = 1;
     }
 
     if (rivM > 0.12 && cy > -0.5 && cy < 4.2) {
-      triCol.lerp(cRiverBank, Math.min(1, rivM * 0.75));
+      const t = Math.min(1, rivM * 0.75);
+      triCol.lerp(cRiverBank, t);
+      wSand = Math.max(wSand, t);
     }
 
     if (slope > 0.27 && cy > 1.3) {
-      const rockT = Math.min(1, (slope - 0.27) / 0.2);
-      triCol.lerp(cellJitter > 0.5 ? cRockA : cRockB, rockT);
+      wRock = Math.min(1, (slope - 0.27) / 0.2);
+      triCol.lerp(cellJitter > 0.5 ? cRockA : cRockB, wRock);
     }
 
     if (roadM > 0.12 && cy > 1.2) {
-      triCol.lerp(roadM > 0.62 ? cRoad : cRoadEdge, Math.min(1, roadM * 0.96));
+      wRoad = Math.min(1, roadM * 0.96);
+      triCol.lerp(roadM > 0.62 ? cRoad : cRoadEdge, wRoad);
     }
 
-    // Gentle per-facet luminance variation (±4%) for crisp handcrafted low-poly pop
     const lum = 0.96 + cellJitter * 0.08;
     const r = triCol.r * lum;
     const g = triCol.g * lum;
     const b = triCol.b * lum;
 
     for (let k = 0; k < 3; k++) {
-      colors[(i + k) * 3] = r;
-      colors[(i + k) * 3 + 1] = g;
-      colors[(i + k) * 3 + 2] = b;
+      const vi = i + k;
+      colors[vi * 3] = r;
+      colors[vi * 3 + 1] = g;
+      colors[vi * 3 + 2] = b;
+      splatA[vi * 4] = wGrass;
+      splatA[vi * 4 + 1] = wSand;
+      splatA[vi * 4 + 2] = wDesert;
+      splatA[vi * 4 + 3] = wSnow;
+      splatB[vi * 2] = wRock;
+      splatB[vi * 2 + 1] = wRoad;
     }
   }
 
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute('aSplatA', new THREE.BufferAttribute(splatA, 4));
+  geo.setAttribute('aSplatB', new THREE.BufferAttribute(splatB, 2));
   geo.computeVertexNormals();
+
+  // Seamless CC0 Poly Haven terrain textures (512×512 JPG, ~327 KB total!)
+  const loadGroundTex = (fname: string): THREE.Texture | null => {
+    if (typeof window === 'undefined') return null;
+    const base = (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || '/';
+    const cleanBase = base.endsWith('/') ? base : `${base}/`;
+    const t = new THREE.TextureLoader().load(`${cleanBase}textures/${fname}`);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.colorSpace = THREE.SRGBColorSpace;
+    disposables.push(t);
+    return t;
+  };
+  const tGrass = loadGroundTex('grass_ground.jpg');
+  const tSand = loadGroundTex('coast_sand.jpg');
+  const tDesert = loadGroundTex('desert_dirt.jpg');
+  const tSnow = loadGroundTex('snow_ground.jpg');
+  const tRock = loadGroundTex('rock_cliff.jpg');
+  const tRoad = loadGroundTex('asphalt_road.jpg');
 
   const terrainMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    flatShading: true,
-    roughness: 0.9,
+    flatShading: false,
+    roughness: 0.92,
     metalness: 0.0,
-    envMapIntensity: 0.14,
+    envMapIntensity: 0.16,
   });
+  if (tGrass && tSand && tDesert && tSnow && tRock && tRoad) {
+    terrainMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uTexGrass = { value: tGrass };
+      shader.uniforms.uTexSand = { value: tSand };
+      shader.uniforms.uTexDesert = { value: tDesert };
+      shader.uniforms.uTexSnow = { value: tSnow };
+      shader.uniforms.uTexRock = { value: tRock };
+      shader.uniforms.uTexRoad = { value: tRoad };
+
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           attribute vec4 aSplatA;
+           attribute vec2 aSplatB;
+           varying vec4 vSplatA;
+           varying vec2 vSplatB;
+           varying vec3 vTerrainWorldPos;`
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+           vSplatA = aSplatA;
+           vSplatB = aSplatB;
+           vTerrainWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+        );
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           uniform sampler2D uTexGrass;
+           uniform sampler2D uTexSand;
+           uniform sampler2D uTexDesert;
+           uniform sampler2D uTexSnow;
+           uniform sampler2D uTexRock;
+           uniform sampler2D uTexRoad;
+           varying vec4 vSplatA;
+           varying vec2 vSplatB;
+           varying vec3 vTerrainWorldPos;`
+        )
+        .replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+           vec2 tuv = vTerrainWorldPos.xz * 0.09;
+           float tot = max(0.0001, vSplatA.x + vSplatA.y + vSplatA.z + vSplatA.w);
+           vec4 wNorm = vSplatA / tot;
+           vec3 colTex = texture2D(uTexGrass, tuv).rgb * wNorm.x
+                       + texture2D(uTexSand, tuv * 1.15).rgb * wNorm.y
+                       + texture2D(uTexDesert, tuv * 0.85).rgb * wNorm.z
+                       + texture2D(uTexSnow, tuv * 0.7).rgb * wNorm.w;
+           colTex = mix(colTex, texture2D(uTexRock, tuv * 0.95).rgb, clamp(vSplatB.x, 0.0, 1.0));
+           colTex = mix(colTex, texture2D(uTexRoad, tuv * 1.6).rgb, clamp(vSplatB.y, 0.0, 1.0));
+           // Blend real CC0 photo detail cleanly with biome tint vertex color
+           diffuseColor.rgb = mix(diffuseColor.rgb, colTex * (0.8 + diffuseColor.rgb * 0.4), 0.78);`
+        );
+    };
+  }
 
   const terrainMesh = new THREE.Mesh(geo, terrainMat);
   terrainMesh.receiveShadow = true;
@@ -988,15 +1082,26 @@ export function buildProceduralWorld(
   bushInst.receiveShadow = true;
   let buIdx = 0;
 
-  const logGeo = makeCrookedTrunk(0.16, 0.24, 3.2, 6, 0.14);
-  logGeo.translate(0, -1.6, 0);
-  logGeo.rotateZ(Math.PI / 2);
-  const logMat = new THREE.MeshStandardMaterial({
-    color: 0x7a593d,
-    flatShading: true,
-    roughness: 0.92,
-    metalness: 0.0,
+  const glbLogParts = extractInstancedParts('fallen_log', {
+    targetMaxXZ: 3.4,
+    sinkY: 0.08,
+    castShadow: true,
+    skipTint: true,
   });
+  const usingGlbLog = Boolean(glbLogParts && glbLogParts.length > 0);
+  const logGeo = usingGlbLog ? glbLogParts![0].geo : makeCrookedTrunk(0.16, 0.24, 3.2, 6, 0.14);
+  if (!usingGlbLog) {
+    logGeo.translate(0, -1.6, 0);
+    logGeo.rotateZ(Math.PI / 2);
+  }
+  const logMat = usingGlbLog
+    ? glbLogParts![0].mat
+    : new THREE.MeshStandardMaterial({
+        color: 0x7a593d,
+        flatShading: true,
+        roughness: 0.92,
+        metalness: 0.0,
+      });
   const logInst = new THREE.InstancedMesh(logGeo, logMat, 95);
   logInst.castShadow = true;
   logInst.receiveShadow = true;
@@ -1340,156 +1445,166 @@ export function buildProceduralWorld(
     ]);
   }
 
-  // --- PALM TREE: Clean curved faceted trunk + solid low-poly arching fronds + coconuts ---
-  const palmTip = new THREE.Vector3(0.52, 6.72, 0.12);
-  const palmTrunkGeo = makeCurvedTaperedTube(
-    [
-      new THREE.Vector3(0, -0.05, 0),
-      new THREE.Vector3(0.08, 1.9, 0.02),
-      new THREE.Vector3(0.32, 4.2, 0.08),
-      palmTip.clone(),
-    ],
-    0.34,
-    0.16,
-    9,
-    7,
-    1.28
-  );
-  const palmFrondGeo = makePalmFrondGeo();
-  const palmFrondMat = new THREE.MeshStandardMaterial({
-    color: 0x438834,
-    flatShading: true,
-    roughness: 0.85,
-    metalness: 0.0,
-    side: THREE.DoubleSide,
-  });
-  const cocoGeo = new THREE.IcosahedronGeometry(0.21, 0);
-  const cocoMat = new THREE.MeshStandardMaterial({ color: 0x6b4523, flatShading: true, roughness: 0.88 });
-  const palmParts: PartSpec[] = [
-    {
-      geo: palmTrunkGeo,
-      mat: new THREE.MeshStandardMaterial({
-        color: 0xa67f52,
-        flatShading: true,
-        roughness: 0.92,
-        metalness: 0.0,
-      }),
-      ly: 0,
-      castShadow: true,
-    },
-  ];
-  for (let f = 0; f < 4; f++) {
-    const a = (f / 4) * Math.PI * 2 + 0.35;
-    palmParts.push({
-      geo: palmFrondGeo,
-      mat: palmFrondMat,
-      lx: palmTip.x,
-      ly: palmTip.y + 0.06,
-      lz: palmTip.z,
-      rx: -0.34 + (f % 2) * 0.08,
-      ry: a,
-      order: 'YXZ',
-      sx: 0.92,
-      sy: 0.95,
-      sz: 0.9,
-      castShadow: true,
+  // --- PALM TREE (GLB Palm Tree.glb with procedural fallback) ---
+  const palmGlbParts = glbToParts('palm_tree', { targetHeight: 7.4, sinkY: 0.25, castShadow: true });
+  if (palmGlbParts) {
+    registerSet('palm', palmGlbParts);
+  } else {
+    const palmTip = new THREE.Vector3(0.52, 6.72, 0.12);
+    const palmTrunkGeo = makeCurvedTaperedTube(
+      [
+        new THREE.Vector3(0, -0.05, 0),
+        new THREE.Vector3(0.08, 1.9, 0.02),
+        new THREE.Vector3(0.32, 4.2, 0.08),
+        palmTip.clone(),
+      ],
+      0.34,
+      0.16,
+      9,
+      7,
+      1.28
+    );
+    const palmFrondGeo = makePalmFrondGeo();
+    const palmFrondMat = new THREE.MeshStandardMaterial({
+      color: 0x438834,
+      flatShading: true,
+      roughness: 0.85,
+      metalness: 0.0,
+      side: THREE.DoubleSide,
     });
+    const cocoGeo = new THREE.IcosahedronGeometry(0.21, 0);
+    const cocoMat = new THREE.MeshStandardMaterial({ color: 0x6b4523, flatShading: true, roughness: 0.88 });
+    const palmParts: PartSpec[] = [
+      {
+        geo: palmTrunkGeo,
+        mat: new THREE.MeshStandardMaterial({
+          color: 0xa67f52,
+          flatShading: true,
+          roughness: 0.92,
+          metalness: 0.0,
+        }),
+        ly: 0,
+        castShadow: true,
+      },
+    ];
+    for (let f = 0; f < 4; f++) {
+      const a = (f / 4) * Math.PI * 2 + 0.35;
+      palmParts.push({
+        geo: palmFrondGeo,
+        mat: palmFrondMat,
+        lx: palmTip.x,
+        ly: palmTip.y + 0.06,
+        lz: palmTip.z,
+        rx: -0.34 + (f % 2) * 0.08,
+        ry: a,
+        order: 'YXZ',
+        sx: 0.92,
+        sy: 0.95,
+        sz: 0.9,
+        castShadow: true,
+      });
+    }
+    for (let f = 0; f < 5; f++) {
+      const a = (f / 5) * Math.PI * 2;
+      palmParts.push({
+        geo: palmFrondGeo,
+        mat: palmFrondMat,
+        lx: palmTip.x,
+        ly: palmTip.y - 0.06,
+        lz: palmTip.z,
+        rx: 0.08 + (f % 2) * 0.14,
+        ry: a,
+        order: 'YXZ',
+        sx: 1.08,
+        sy: 1.0,
+        sz: 1.06,
+        castShadow: true,
+      });
+    }
+    for (let c = 0; c < 4; c++) {
+      const a = (c / 4) * Math.PI * 2 + 0.4;
+      palmParts.push({
+        geo: cocoGeo,
+        mat: cocoMat,
+        lx: palmTip.x + Math.cos(a) * 0.24,
+        ly: palmTip.y - 0.26,
+        lz: palmTip.z + Math.sin(a) * 0.24,
+        skipTint: true,
+      });
+    }
+    registerSet('palm', palmParts);
   }
-  for (let f = 0; f < 5; f++) {
-    const a = (f / 5) * Math.PI * 2;
-    palmParts.push({
-      geo: palmFrondGeo,
-      mat: palmFrondMat,
-      lx: palmTip.x,
-      ly: palmTip.y - 0.06,
-      lz: palmTip.z,
-      rx: 0.08 + (f % 2) * 0.14,
-      ry: a,
-      order: 'YXZ',
-      sx: 1.08,
-      sy: 1.0,
-      sz: 1.06,
-      castShadow: true,
-    });
-  }
-  for (let c = 0; c < 4; c++) {
-    const a = (c / 4) * Math.PI * 2 + 0.4;
-    palmParts.push({
-      geo: cocoGeo,
-      mat: cocoMat,
-      lx: palmTip.x + Math.cos(a) * 0.24,
-      ly: palmTip.y - 0.26,
-      lz: palmTip.z + Math.sin(a) * 0.24,
-      skipTint: true,
-    });
-  }
-  registerSet('palm', palmParts);
 
-  // --- CACTUS: Clean low-poly watertight fluted saguaro + desert flower ---
-  const cactusMat = new THREE.MeshStandardMaterial({
-    color: 0x528d40,
-    flatShading: true,
-    roughness: 0.86,
-    metalness: 0.0,
-  });
-  const cactusRightArmGeo = makeCurvedTaperedTube(
-    [
-      new THREE.Vector3(0.0, 1.82, 0.0),
-      new THREE.Vector3(0.56, 1.86, 0.03),
-      new THREE.Vector3(0.88, 2.08, 0.04),
-      new THREE.Vector3(0.92, 2.52, 0.04),
-      new THREE.Vector3(0.92, 3.04, 0.04),
-    ],
-    0.22,
-    0.19,
-    10,
-    12,
-    1.0,
-    6,
-    0.055,
-    true
-  );
-  const cactusLeftArmGeo = makeCurvedTaperedTube(
-    [
-      new THREE.Vector3(0.0, 1.46, 0.0),
-      new THREE.Vector3(-0.52, 1.5, -0.03),
-      new THREE.Vector3(-0.82, 1.76, -0.04),
-      new THREE.Vector3(-0.85, 2.22, -0.04),
-      new THREE.Vector3(-0.85, 2.66, -0.04),
-    ],
-    0.2,
-    0.175,
-    10,
-    12,
-    1.0,
-    6,
-    0.055,
-    true
-  );
-  const petalMat = new THREE.MeshStandardMaterial({ color: 0xe8647c, flatShading: true, roughness: 0.72 });
-  const petalGeo = new THREE.IcosahedronGeometry(0.088, 0);
-  const flowerCenterMat = new THREE.MeshStandardMaterial({ color: 0xf4cf4e, flatShading: true, roughness: 0.58 });
-  const cactusParts: PartSpec[] = [
-    { geo: makeSeamlessCactusTrunk(0.28, 0.35, 3.6, 12, 6), mat: cactusMat, ly: 0, castShadow: true },
-    { geo: cactusRightArmGeo, mat: cactusMat, ly: 0, castShadow: true },
-    { geo: cactusLeftArmGeo, mat: cactusMat, ly: 0, castShadow: true },
-    { geo: new THREE.IcosahedronGeometry(0.072, 0), mat: flowerCenterMat, ly: 3.92, skipTint: true },
-  ];
-  for (let p = 0; p < 5; p++) {
-    const pa = (p / 5) * Math.PI * 2;
-    cactusParts.push({
-      geo: petalGeo,
-      mat: petalMat,
-      lx: Math.cos(pa) * 0.09,
-      ly: 3.89,
-      lz: Math.sin(pa) * 0.09,
-      sx: 1.15,
-      sy: 0.68,
-      sz: 0.9,
-      skipTint: true,
+  // --- CACTUS (GLB Cactus.glb with procedural fallback) ---
+  const cactusGlbParts = glbToParts('cactus', { targetHeight: 3.4, sinkY: 0.12, castShadow: true });
+  if (cactusGlbParts) {
+    registerSet('cactus', cactusGlbParts);
+  } else {
+    const cactusMat = new THREE.MeshStandardMaterial({
+      color: 0x528d40,
+      flatShading: true,
+      roughness: 0.86,
+      metalness: 0.0,
     });
+    const cactusRightArmGeo = makeCurvedTaperedTube(
+      [
+        new THREE.Vector3(0.0, 1.82, 0.0),
+        new THREE.Vector3(0.56, 1.86, 0.03),
+        new THREE.Vector3(0.88, 2.08, 0.04),
+        new THREE.Vector3(0.92, 2.52, 0.04),
+        new THREE.Vector3(0.92, 3.04, 0.04),
+      ],
+      0.22,
+      0.19,
+      10,
+      12,
+      1.0,
+      6,
+      0.055,
+      true
+    );
+    const cactusLeftArmGeo = makeCurvedTaperedTube(
+      [
+        new THREE.Vector3(0.0, 1.46, 0.0),
+        new THREE.Vector3(-0.52, 1.5, -0.03),
+        new THREE.Vector3(-0.82, 1.76, -0.04),
+        new THREE.Vector3(-0.85, 2.22, -0.04),
+        new THREE.Vector3(-0.85, 2.66, -0.04),
+      ],
+      0.2,
+      0.175,
+      10,
+      12,
+      1.0,
+      6,
+      0.055,
+      true
+    );
+    const petalMat = new THREE.MeshStandardMaterial({ color: 0xe8647c, flatShading: true, roughness: 0.72 });
+    const petalGeo = new THREE.IcosahedronGeometry(0.088, 0);
+    const flowerCenterMat = new THREE.MeshStandardMaterial({ color: 0xf4cf4e, flatShading: true, roughness: 0.58 });
+    const cactusParts: PartSpec[] = [
+      { geo: makeSeamlessCactusTrunk(0.28, 0.35, 3.6, 12, 6), mat: cactusMat, ly: 0, castShadow: true },
+      { geo: cactusRightArmGeo, mat: cactusMat, ly: 0, castShadow: true },
+      { geo: cactusLeftArmGeo, mat: cactusMat, ly: 0, castShadow: true },
+      { geo: new THREE.IcosahedronGeometry(0.072, 0), mat: flowerCenterMat, ly: 3.92, skipTint: true },
+    ];
+    for (let p = 0; p < 5; p++) {
+      const pa = (p / 5) * Math.PI * 2;
+      cactusParts.push({
+        geo: petalGeo,
+        mat: petalMat,
+        lx: Math.cos(pa) * 0.09,
+        ly: 3.89,
+        lz: Math.sin(pa) * 0.09,
+        sx: 1.15,
+        sy: 0.68,
+        sz: 0.9,
+        skipTint: true,
+      });
+    }
+    registerSet('cactus', cactusParts);
   }
-  registerSet('cactus', cactusParts);
 
   // --- ORE NODES (GLB Rock Medium variants + protruding ore crystals for instant readability!) ---
   const oreHostMat = new THREE.MeshStandardMaterial({
@@ -1639,30 +1754,45 @@ export function buildProceduralWorld(
     registerSet('hemp', hempParts);
   }
 
-  // --- PUMPKIN ---
-  registerSet('pumpkin', [
-    { geo: new THREE.IcosahedronGeometry(0.42, 0), mat: new THREE.MeshStandardMaterial({ color: 0xe37c2b, flatShading: true, roughness: 0.78 }), ly: 0.32, sx: 1.15, sy: 0.82, sz: 1.0, skipTint: true },
-    { geo: new THREE.CylinderGeometry(0.05, 0.08, 0.28, 5), mat: new THREE.MeshStandardMaterial({ color: 0x4b7d31, flatShading: true, roughness: 0.88 }), lx: 0.02, ly: 0.68, rz: 0.24, skipTint: true },
-  ]);
+  // --- PUMPKIN (GLB Pumpkin.glb with procedural fallback) ---
+  const pumpkinGlbParts = glbToParts('pumpkin', { targetHeight: 0.72, sinkY: 0.04, castShadow: false });
+  if (pumpkinGlbParts) {
+    registerSet('pumpkin', pumpkinGlbParts);
+  } else {
+    registerSet('pumpkin', [
+      { geo: new THREE.IcosahedronGeometry(0.42, 0), mat: new THREE.MeshStandardMaterial({ color: 0xe37c2b, flatShading: true, roughness: 0.78 }), ly: 0.32, sx: 1.15, sy: 0.82, sz: 1.0, skipTint: true },
+      { geo: new THREE.CylinderGeometry(0.05, 0.08, 0.28, 5), mat: new THREE.MeshStandardMaterial({ color: 0x4b7d31, flatShading: true, roughness: 0.88 }), lx: 0.02, ly: 0.68, rz: 0.24, skipTint: true },
+    ]);
+  }
 
-  // --- CORN ---
-  const cornLeafGeo = new THREE.PlaneGeometry(0.18, 0.85);
-  cornLeafGeo.translate(0, 0.42, 0);
-  const cornLeafMat = new THREE.MeshStandardMaterial({ color: 0x6ea340, flatShading: true, roughness: 0.85, side: THREE.DoubleSide });
-  registerSet('corn', [
-    { geo: new THREE.CylinderGeometry(0.05, 0.07, 1.45, 5), mat: cornLeafMat, ly: 0.72 },
-    { geo: new THREE.CylinderGeometry(0.1, 0.09, 0.48, 6), mat: new THREE.MeshStandardMaterial({ color: 0xf0cc3a, flatShading: true, roughness: 0.68 }), lx: 0.12, ly: 0.92, rz: -0.22, skipTint: true },
-    { geo: cornLeafGeo, mat: cornLeafMat, ly: 0.55, rx: 0.85, ry: 0.4 },
-    { geo: cornLeafGeo, mat: cornLeafMat, ly: 0.72, rx: 0.9, ry: 2.5 },
-    { geo: cornLeafGeo, mat: cornLeafMat, ly: 0.88, rx: 0.85, ry: 4.4 },
-  ]);
+  // --- CORN (GLB Corn.glb with procedural fallback) ---
+  const cornGlbParts = glbToParts('corn', { targetHeight: 1.55, sinkY: 0.04, castShadow: false });
+  if (cornGlbParts) {
+    registerSet('corn', cornGlbParts);
+  } else {
+    const cornLeafGeo = new THREE.PlaneGeometry(0.18, 0.85);
+    cornLeafGeo.translate(0, 0.42, 0);
+    const cornLeafMat = new THREE.MeshStandardMaterial({ color: 0x6ea340, flatShading: true, roughness: 0.85, side: THREE.DoubleSide });
+    registerSet('corn', [
+      { geo: new THREE.CylinderGeometry(0.05, 0.07, 1.45, 5), mat: cornLeafMat, ly: 0.72 },
+      { geo: new THREE.CylinderGeometry(0.1, 0.09, 0.48, 6), mat: new THREE.MeshStandardMaterial({ color: 0xf0cc3a, flatShading: true, roughness: 0.68 }), lx: 0.12, ly: 0.92, rz: -0.22, skipTint: true },
+      { geo: cornLeafGeo, mat: cornLeafMat, ly: 0.55, rx: 0.85, ry: 0.4 },
+      { geo: cornLeafGeo, mat: cornLeafMat, ly: 0.72, rx: 0.9, ry: 2.5 },
+      { geo: cornLeafGeo, mat: cornLeafMat, ly: 0.88, rx: 0.85, ry: 4.4 },
+    ]);
+  }
 
-  // --- POTATO ---
-  registerSet('potato', [
-    { geo: makeLowPolyBoulder(0.22, 1, 0.2, 0), mat: new THREE.MeshStandardMaterial({ color: 0xb38b56, flatShading: true, roughness: 0.9 }), lx: 0.14, ly: 0.16, lz: 0.08, skipTint: true },
-    { geo: makeLowPolyBoulder(0.19, 2, 0.2, 0), mat: new THREE.MeshStandardMaterial({ color: 0x9e7747, flatShading: true, roughness: 0.9 }), lx: -0.14, ly: 0.14, lz: -0.05, skipTint: true },
-    { geo: new THREE.ConeGeometry(0.32, 0.42, 6), mat: new THREE.MeshStandardMaterial({ color: 0x5d913a, flatShading: true, roughness: 0.88 }), ly: 0.42 },
-  ]);
+  // --- POTATO (GLB Potato.glb with procedural fallback) ---
+  const potatoGlbParts = glbToParts('potato', { targetHeight: 0.42, sinkY: 0.02, castShadow: false });
+  if (potatoGlbParts) {
+    registerSet('potato', potatoGlbParts);
+  } else {
+    registerSet('potato', [
+      { geo: makeLowPolyBoulder(0.22, 1, 0.2, 0), mat: new THREE.MeshStandardMaterial({ color: 0xb38b56, flatShading: true, roughness: 0.9 }), lx: 0.14, ly: 0.16, lz: 0.08, skipTint: true },
+      { geo: makeLowPolyBoulder(0.19, 2, 0.2, 0), mat: new THREE.MeshStandardMaterial({ color: 0x9e7747, flatShading: true, roughness: 0.9 }), lx: -0.14, ly: 0.14, lz: -0.05, skipTint: true },
+      { geo: new THREE.ConeGeometry(0.32, 0.42, 6), mat: new THREE.MeshStandardMaterial({ color: 0x5d913a, flatShading: true, roughness: 0.88 }), ly: 0.42 },
+    ]);
+  }
 
   // --- MUSHROOM (GLB Mushroom.glb with procedural fallback) ---
   const mushGlbParts = glbToParts('mushroom', { targetHeight: 0.55, sinkY: 0.02, castShadow: false });
@@ -1675,12 +1805,17 @@ export function buildProceduralWorld(
     ]);
   }
 
-  // --- BERRY ---
-  registerSet('berry', [
-    { geo: makeLowPolyBoulder(0.36, 3, 0.22, 0), mat: new THREE.MeshStandardMaterial({ color: 0x45783a, flatShading: true, roughness: 0.88 }), ly: 0.28 },
-    { geo: new THREE.IcosahedronGeometry(0.11, 0), mat: new THREE.MeshStandardMaterial({ color: 0xd63154, flatShading: true, roughness: 0.48 }), lx: 0.18, ly: 0.44, lz: 0.14, skipTint: true },
-    { geo: new THREE.IcosahedronGeometry(0.1, 0), mat: new THREE.MeshStandardMaterial({ color: 0xd63154, flatShading: true, roughness: 0.48 }), lx: -0.14, ly: 0.42, lz: -0.12, skipTint: true },
-  ]);
+  // --- BERRY (GLB Berry Bush.glb with procedural fallback) ---
+  const berryGlbParts = glbToParts('berry_bush', { targetHeight: 0.92, sinkY: 0.04, castShadow: false });
+  if (berryGlbParts) {
+    registerSet('berry', berryGlbParts);
+  } else {
+    registerSet('berry', [
+      { geo: makeLowPolyBoulder(0.36, 3, 0.22, 0), mat: new THREE.MeshStandardMaterial({ color: 0x45783a, flatShading: true, roughness: 0.88 }), ly: 0.28 },
+      { geo: new THREE.IcosahedronGeometry(0.11, 0), mat: new THREE.MeshStandardMaterial({ color: 0xd63154, flatShading: true, roughness: 0.48 }), lx: 0.18, ly: 0.44, lz: 0.14, skipTint: true },
+      { geo: new THREE.IcosahedronGeometry(0.1, 0), mat: new THREE.MeshStandardMaterial({ color: 0xd63154, flatShading: true, roughness: 0.48 }), lx: -0.14, ly: 0.42, lz: -0.12, skipTint: true },
+    ]);
+  }
 
   // --- BARRELS (GLB Barrel 1.glb with distinct tint for regular vs oil, fallback to drums) ---
   const barrelGlbParts = glbToParts('barrel', { targetHeight: 1.24, castShadow: true, tintHex: 0x6ea0d4 });

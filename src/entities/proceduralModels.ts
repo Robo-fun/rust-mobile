@@ -134,6 +134,17 @@ export function buildBuildingGeometry(type: BuildingPieceType): THREE.BufferGeom
   }
 }
 
+function loadCc0TileTexture(filename: string, repeatX = 2, repeatY = 2): THREE.Texture | null {
+  if (typeof window === 'undefined') return null;
+  const base = (typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL) || '/';
+  const cleanBase = base.endsWith('/') ? base : `${base}/`;
+  const tex = new THREE.TextureLoader().load(`${cleanBase}textures/${filename}`);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 export function createBuildingTierMaterial(
   tier: BuildingMaterialTier,
   tex: ProceduralTexturePack
@@ -142,13 +153,39 @@ export function createBuildingTierMaterial(
     case 'twig':
       return new THREE.MeshStandardMaterial({ map: tex.twigColor, color: 0xffffff, roughness: 0.96, metalness: 0.0 });
     case 'wood':
-      return new THREE.MeshStandardMaterial({ map: tex.woodColor, bumpMap: tex.woodBump, bumpScale: 0.14, color: 0xffffff, roughness: 0.85, metalness: 0.02 });
+      return new THREE.MeshStandardMaterial({
+        map: loadCc0TileTexture('wood_planks.jpg', 1.5, 1.5) ?? tex.woodColor,
+        bumpMap: tex.woodBump,
+        bumpScale: 0.08,
+        color: 0xffffff,
+        roughness: 0.86,
+        metalness: 0.02,
+      });
     case 'stone':
-      return new THREE.MeshStandardMaterial({ map: tex.stoneColor, bumpMap: tex.stoneBump, bumpScale: 0.18, color: 0xffffff, roughness: 0.9, metalness: 0.04 });
+      return new THREE.MeshStandardMaterial({
+        map: loadCc0TileTexture('stone_masonry.jpg', 1.5, 1.5) ?? tex.stoneColor,
+        bumpMap: tex.stoneBump,
+        bumpScale: 0.12,
+        color: 0xffffff,
+        roughness: 0.9,
+        metalness: 0.04,
+      });
     case 'metal':
-      return new THREE.MeshStandardMaterial({ map: tex.metalColor, bumpMap: tex.metalBump, bumpScale: 0.16, color: 0xffffff, roughness: 0.45, metalness: 0.72 });
+      return new THREE.MeshStandardMaterial({
+        map: loadCc0TileTexture('metal_rust.jpg', 1.5, 1.5) ?? tex.metalColor,
+        bumpMap: tex.metalBump,
+        bumpScale: 0.12,
+        color: 0xd0d8e0,
+        roughness: 0.52,
+        metalness: 0.68,
+      });
     case 'armored':
-      return new THREE.MeshStandardMaterial({ map: tex.armoredColor, color: 0xffffff, roughness: 0.35, metalness: 0.85 });
+      return new THREE.MeshStandardMaterial({
+        map: loadCc0TileTexture('metal_rust.jpg', 2, 2) ?? tex.armoredColor,
+        color: 0x707b87,
+        roughness: 0.36,
+        metalness: 0.85,
+      });
   }
 }
 
@@ -294,13 +331,23 @@ export function buildDeployableMesh(
     case 'furnace':
     case 'large_furnace': {
       const s = type === 'large_furnace' ? 1.85 : 1.0;
-      const body = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.42 * s, 0.62 * s, 1.45 * s, 9),
-        new THREE.MeshStandardMaterial({ map: tex.stoneColor, color: 0xffffff, roughness: 0.92 })
-      );
-      body.position.y = 0.72 * s;
-      body.castShadow = true;
-      g.add(body);
+      const glb = cloneNormalizedModel('stove', {
+        targetHeight: 1.48 * s,
+        alignFloor: true,
+        centerXZ: true,
+        cloneMaterials: true,
+      });
+      if (glb) {
+        g.add(glb.group);
+      } else {
+        const body = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.42 * s, 0.62 * s, 1.45 * s, 9),
+          new THREE.MeshStandardMaterial({ map: tex.stoneColor, color: 0xffffff, roughness: 0.92 })
+        );
+        body.position.y = 0.72 * s;
+        body.castShadow = true;
+        g.add(body);
+      }
       const ember = new THREE.Mesh(
         new THREE.SphereGeometry(0.24 * s, 8, 6),
         new THREE.MeshStandardMaterial({ color: 0xff7b29, emissive: 0xff5a12, emissiveIntensity: 1.5 })
@@ -341,18 +388,28 @@ export function buildDeployableMesh(
     case 'sleeping_bag':
     case 'bed': {
       const isBed = type === 'bed';
-      const pad = new THREE.Mesh(
-        new THREE.BoxGeometry(isBed ? 1.25 : 0.95, isBed ? 0.42 : 0.14, isBed ? 2.1 : 1.95),
-        new THREE.MeshStandardMaterial({ color: isBed ? 0xb83c2b : 0x5c7a38, roughness: 0.92 })
-      );
-      pad.position.y = isBed ? 0.3 : 0.07;
-      g.add(pad);
-      const pillow = new THREE.Mesh(
-        new THREE.BoxGeometry(isBed ? 0.95 : 0.75, 0.16, 0.38),
-        new THREE.MeshStandardMaterial({ color: 0xe6dfd3, roughness: 0.95 })
-      );
-      pillow.position.set(0, isBed ? 0.56 : 0.18, -0.68);
-      g.add(pillow);
+      const glb = cloneNormalizedModel(isBed ? 'bed' : 'bedroll', {
+        targetMaxXZ: isBed ? 2.15 : 1.95,
+        alignFloor: true,
+        centerXZ: true,
+        cloneMaterials: true,
+      });
+      if (glb) {
+        g.add(glb.group);
+      } else {
+        const pad = new THREE.Mesh(
+          new THREE.BoxGeometry(isBed ? 1.25 : 0.95, isBed ? 0.42 : 0.14, isBed ? 2.1 : 1.95),
+          new THREE.MeshStandardMaterial({ color: isBed ? 0xb83c2b : 0x5c7a38, roughness: 0.92 })
+        );
+        pad.position.y = isBed ? 0.3 : 0.07;
+        g.add(pad);
+        const pillow = new THREE.Mesh(
+          new THREE.BoxGeometry(isBed ? 0.95 : 0.75, 0.16, 0.38),
+          new THREE.MeshStandardMaterial({ color: 0xe6dfd3, roughness: 0.95 })
+        );
+        pillow.position.set(0, isBed ? 0.56 : 0.18, -0.68);
+        g.add(pillow);
+      }
       break;
     }
     case 'workbench_1':
@@ -362,8 +419,14 @@ export function buildDeployableMesh(
     case 'repair_bench': {
       const tint =
         type === 'workbench_3' ? 0xd97360 : type === 'workbench_2' ? 0x7ca2c9 : type === 'research_table' ? 0x62b0de : undefined;
-      const glb = cloneNormalizedModel('table', {
-        fitSize: [1.75, 0.9, 0.95],
+      const glbKey =
+        type === 'workbench_1'
+          ? 'workbench'
+          : type === 'workbench_2' || type === 'workbench_3' || type === 'repair_bench'
+          ? 'workbench_anvil'
+          : 'table';
+      const glb = cloneNormalizedModel(glbKey, {
+        fitSize: [1.75, 1.05, 0.95],
         alignFloor: true,
         centerXZ: true,
         cloneMaterials: true,
@@ -391,64 +454,118 @@ export function buildDeployableMesh(
       }
       break;
     }
-    case 'recycler': {
-      const base = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.35, 1.15), new THREE.MeshStandardMaterial({ color: 0x705c38, roughness: 0.58, metalness: 0.55 }));
-      base.position.y = 0.675;
-      base.castShadow = true;
-      g.add(base);
-      const hopper = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.45, 0.85), metalMat);
-      hopper.position.y = 1.55;
-      g.add(hopper);
+    case 'recycler':
+    case 'generator': {
+      const glb = cloneNormalizedModel('generator', {
+        fitSize: type === 'recycler' ? [1.65, 1.55, 1.2] : [1.4, 1.15, 1.0],
+        alignFloor: true,
+        centerXZ: true,
+        cloneMaterials: true,
+        tintHex: type === 'recycler' ? 0xd9c28a : undefined,
+      });
+      if (glb) {
+        g.add(glb.group);
+      } else {
+        const base = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.35, 1.15), new THREE.MeshStandardMaterial({ color: 0x705c38, roughness: 0.58, metalness: 0.55 }));
+        base.position.y = 0.675;
+        base.castShadow = true;
+        g.add(base);
+        const hopper = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.45, 0.85), metalMat);
+        hopper.position.y = 1.55;
+        g.add(hopper);
+      }
       const light = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.14, 0.14), new THREE.MeshBasicMaterial({ color: 0x52c41a }));
       light.position.set(0.45, 1.1, 0.58);
       g.add(light);
       break;
     }
     case 'oil_refinery': {
-      const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 1.9, 10), new THREE.MeshStandardMaterial({ color: 0x594438, roughness: 0.55, metalness: 0.6 }));
-      tank.position.y = 0.95;
-      tank.castShadow = true;
-      g.add(tank);
-      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 2.8, 8), darkMat);
-      pipe.position.set(0.55, 1.4, 0);
-      g.add(pipe);
+      const glb = cloneNormalizedModel('storage_tank', {
+        targetHeight: 2.3,
+        alignFloor: true,
+        centerXZ: true,
+        cloneMaterials: true,
+        tintHex: 0xb38a6e,
+      });
+      if (glb) {
+        g.add(glb.group);
+      } else {
+        const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 0.7, 1.9, 10), new THREE.MeshStandardMaterial({ color: 0x594438, roughness: 0.55, metalness: 0.6 }));
+        tank.position.y = 0.95;
+        tank.castShadow = true;
+        g.add(tank);
+        const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 2.8, 8), darkMat);
+        pipe.position.set(0.55, 1.4, 0);
+        g.add(pipe);
+      }
       break;
     }
     case 'auto_turret':
     case 'shotgun_trap':
     case 'flame_turret': {
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.45, 0.9, 6), darkMat);
-      base.position.y = 0.45;
-      g.add(base);
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.36, 0.7), metalMat);
-      head.position.y = 1.05;
-      g.add(head);
+      const glb = cloneNormalizedModel('turret', {
+        targetHeight: 1.35,
+        alignFloor: true,
+        centerXZ: true,
+        cloneMaterials: true,
+        tintHex: type === 'flame_turret' ? 0xd98052 : type === 'shotgun_trap' ? 0xa3a38c : undefined,
+      });
+      if (glb) {
+        g.add(glb.group);
+      } else {
+        const base = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.45, 0.9, 6), darkMat);
+        base.position.y = 0.45;
+        g.add(base);
+        const head = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.36, 0.7), metalMat);
+        head.position.y = 1.05;
+        g.add(head);
+      }
       const eye = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 6), new THREE.MeshBasicMaterial({ color: 0xff3b30 }));
-      eye.position.set(0, 1.08, 0.38);
+      eye.position.set(0, 1.02, 0.42);
       g.add(eye);
       break;
     }
     case 'solar_panel': {
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 1.2, 6), darkMat);
-      pole.position.y = 0.6;
-      g.add(pole);
-      const panel = new THREE.Mesh(
-        new THREE.BoxGeometry(2.1, 0.08, 1.2),
-        new THREE.MeshStandardMaterial({ color: 0x1e4f78, roughness: 0.22, metalness: 0.7 })
-      );
-      panel.position.y = 1.28;
-      panel.rotation.x = 0.42;
-      g.add(panel);
+      const glb = cloneNormalizedModel('solar_panel', {
+        targetMaxXZ: 2.2,
+        alignFloor: true,
+        centerXZ: true,
+        cloneMaterials: true,
+      });
+      if (glb) {
+        g.add(glb.group);
+      } else {
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 1.2, 6), darkMat);
+        pole.position.y = 0.6;
+        g.add(pole);
+        const panel = new THREE.Mesh(
+          new THREE.BoxGeometry(2.1, 0.08, 1.2),
+          new THREE.MeshStandardMaterial({ color: 0x1e4f78, roughness: 0.22, metalness: 0.7 })
+        );
+        panel.position.y = 1.28;
+        panel.rotation.x = 0.42;
+        g.add(panel);
+      }
       break;
     }
     case 'wind_turbine': {
-      const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.32, 6.5, 6), metalMat);
-      tower.position.y = 3.25;
-      g.add(tower);
-      const blade = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.32, 0.08), new THREE.MeshStandardMaterial({ color: 0xd9d4c7 }));
-      blade.position.set(0, 6.5, 0.24);
-      blade.name = 'blades';
-      g.add(blade);
+      const glb = cloneNormalizedModel('windmill', {
+        targetHeight: 7.4,
+        alignFloor: true,
+        centerXZ: true,
+        cloneMaterials: true,
+      });
+      if (glb) {
+        g.add(glb.group);
+      } else {
+        const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.32, 6.5, 6), metalMat);
+        tower.position.y = 3.25;
+        g.add(tower);
+        const blade = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.32, 0.08), new THREE.MeshStandardMaterial({ color: 0xd9d4c7 }));
+        blade.position.set(0, 6.5, 0.24);
+        blade.name = 'blades';
+        g.add(blade);
+      }
       break;
     }
     case 'airdrop_crate':
@@ -528,7 +645,17 @@ export function buildDeployableMesh(
       break;
     }
     case 'corpse': {
-      // Compact low-poly canvas backpack / loot sack with straps, flap & bedroll
+      const packGlb = cloneNormalizedModel('backpack', {
+        targetHeight: 0.65,
+        alignFloor: true,
+        centerXZ: true,
+        cloneMaterials: true,
+      });
+      if (packGlb) {
+        g.add(packGlb.group);
+        break;
+      }
+      // Compact low-poly canvas backpack fallback
       const canvasMat = new THREE.MeshStandardMaterial({ color: 0x7c6f52, roughness: 0.9, flatShading: true });
       const flapMat = new THREE.MeshStandardMaterial({ color: 0x62563e, roughness: 0.92, flatShading: true });
       const strapMat = new THREE.MeshStandardMaterial({ color: 0x3b2a1d, roughness: 0.85, flatShading: true });
@@ -537,34 +664,26 @@ export function buildDeployableMesh(
 
       const pack = new THREE.Group();
       pack.rotation.y = 0.28;
-
       const bodyGeo = new THREE.IcosahedronGeometry(0.28, 1);
       bodyGeo.scale(1.18, 0.72, 0.92);
       const body = new THREE.Mesh(bodyGeo, canvasMat);
       body.position.set(0, 0.19, 0);
       body.castShadow = true;
       pack.add(body);
-
       const flap = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.11, 0.34), flapMat);
       flap.position.set(0, 0.32, 0.02);
       flap.rotation.x = 0.16;
       flap.castShadow = true;
       pack.add(flap);
-
-      // Front zipper pocket
       const pocket = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.16, 0.12), flapMat);
       pocket.position.set(0, 0.15, 0.23);
       pocket.rotation.x = -0.1;
       pack.add(pocket);
-
-      // Side pockets
       for (const sx of [-0.3, 0.3]) {
         const sp = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.18, 0.22), flapMat);
         sp.position.set(sx, 0.16, 0.02);
         pack.add(sp);
       }
-
-      // Twin leather straps + brass buckles
       for (const sx of [-0.12, 0.12]) {
         const strap = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.24, 0.03), strapMat);
         strap.position.set(sx, 0.26, 0.195);
@@ -578,19 +697,28 @@ export function buildDeployableMesh(
         buckle.position.set(sx, 0.22, 0.225);
         pack.add(buckle);
       }
-
-      // Rolled sleeping mat lashed to top
       const bedroll = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.44, 7), bedrollMat);
       bedroll.rotation.z = Math.PI / 2;
       bedroll.position.set(0, 0.4, -0.09);
       bedroll.castShadow = true;
       pack.add(bedroll);
-
       g.add(pack);
       break;
     }
     case 'high_wall_wood':
     case 'high_wall_stone': {
+      if (type === 'high_wall_stone') {
+        const sw = cloneNormalizedModel('stone_wall', {
+          fitSize: [5.5, 4.2, 0.75],
+          alignFloor: true,
+          centerXZ: true,
+          cloneMaterials: true,
+        });
+        if (sw) {
+          g.add(sw.group);
+          break;
+        }
+      }
       const hw = new THREE.Mesh(
         new THREE.BoxGeometry(5.5, 4.2, 0.55),
         type === 'high_wall_stone'
@@ -602,13 +730,71 @@ export function buildDeployableMesh(
       g.add(hw);
       break;
     }
+    case 'battery': {
+      const glb = cloneNormalizedModel('battery', {
+        targetHeight: 0.88,
+        alignFloor: true,
+        centerXZ: true,
+        cloneMaterials: true,
+      });
+      if (glb) {
+        g.add(glb.group);
+      } else {
+        const b = new THREE.Mesh(new THREE.BoxGeometry(0.85, 0.82, 0.55), new THREE.MeshStandardMaterial({ color: 0x3b4852, roughness: 0.5, metalness: 0.6 }));
+        b.position.y = 0.41;
+        g.add(b);
+      }
+      break;
+    }
+    case 'bear_trap': {
+      const glb = cloneNormalizedModel('bear_trap', {
+        targetMaxXZ: 0.95,
+        alignFloor: true,
+        centerXZ: true,
+        cloneMaterials: true,
+      });
+      if (glb) {
+        g.add(glb.group);
+      } else {
+        const t = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.14, 10), darkMat);
+        t.position.y = 0.07;
+        g.add(t);
+      }
+      break;
+    }
+    case 'spikes': {
+      const glb = cloneNormalizedModel('spike_trap', {
+        targetMaxXZ: 1.55,
+        alignFloor: true,
+        centerXZ: true,
+        cloneMaterials: true,
+      });
+      if (glb) {
+        g.add(glb.group);
+      } else {
+        const s = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.4, 1.4), woodMat);
+        s.position.y = 0.2;
+        g.add(s);
+      }
+      break;
+    }
     case 'ceiling_light': {
-      const lamp = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.28, 0.38, 0.16, 8),
-        new THREE.MeshStandardMaterial({ color: 0xfff0b3, emissive: 0xffcf54, emissiveIntensity: 1.6 })
-      );
-      lamp.position.y = 0.1;
-      g.add(lamp);
+      const glb = cloneNormalizedModel('ceiling_lamp', {
+        targetHeight: 0.42,
+        alignFloor: true,
+        centerXZ: true,
+        cloneMaterials: true,
+      });
+      if (glb) {
+        g.add(glb.group);
+      } else {
+        const lamp = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.28, 0.38, 0.16, 8),
+          new THREE.MeshStandardMaterial({ color: 0xfff0b3, emissive: 0xffcf54, emissiveIntensity: 1.6 })
+        );
+        lamp.position.y = 0.1;
+        g.add(lamp);
+      }
       break;
     }
     default: {

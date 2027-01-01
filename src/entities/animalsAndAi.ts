@@ -85,38 +85,30 @@ function makeMinimalRigWrapper(kind: AnimalKind, root: THREE.Group): AnimalRig {
 }
 
 function tryBuildGlbAnimal(kind: AnimalKind): { mesh: THREE.Group; rig: AnimalRig; animator?: ModelAnimator } | null {
-  if (kind === 'bear') {
-    const built = cloneNormalizedModel('bear', {
-      targetHeight: 1.65,
-      yawOffset: 0,
-      alignFloor: true,
-      centerXZ: true,
-      castShadow: true,
-      receiveShadow: true,
-    });
-    if (!built) return null;
-    const root = new THREE.Group();
-    root.add(built.group);
-    root.userData.glbInner = built.group;
-    return { mesh: root, rig: makeMinimalRigWrapper(kind, root) };
-  }
-  if (kind === 'wolf') {
-    const built = cloneNormalizedModel('wolf', {
-      targetHeight: 1.05,
-      yawOffset: 0,
-      alignFloor: true,
-      centerXZ: true,
-      castShadow: true,
-      receiveShadow: true,
-      disableSkinnedCulling: true,
-    });
-    if (!built) return null;
-    const root = new THREE.Group();
-    root.add(built.group);
-    const animator = built.clips.length > 0 ? new ModelAnimator(built.group, built.clips, 'idle') : undefined;
-    return { mesh: root, rig: makeMinimalRigWrapper(kind, root), animator };
-  }
-  return null;
+  const specs: Record<AnimalKind, { key: 'bear' | 'wolf' | 'boar' | 'deer' | 'horse' | 'chicken'; height: number; yawOffset: number }> = {
+    bear: { key: 'bear', height: 1.65, yawOffset: 0 },
+    wolf: { key: 'wolf', height: 1.05, yawOffset: 0 },
+    boar: { key: 'boar', height: 0.92, yawOffset: 0 },
+    deer: { key: 'deer', height: 1.55, yawOffset: 0 },
+    horse: { key: 'horse', height: 1.85, yawOffset: 0 },
+    chicken: { key: 'chicken', height: 0.56, yawOffset: 0 },
+  };
+  const spec = specs[kind];
+  const built = cloneNormalizedModel(spec.key, {
+    targetHeight: spec.height,
+    yawOffset: spec.yawOffset,
+    alignFloor: true,
+    centerXZ: true,
+    castShadow: kind !== 'chicken',
+    receiveShadow: true,
+    disableSkinnedCulling: true,
+  });
+  if (!built) return null;
+  const root = new THREE.Group();
+  root.add(built.group);
+  root.userData.glbInner = built.group;
+  const animator = built.clips.length > 0 ? new ModelAnimator(built.group, built.clips, 'idle') : undefined;
+  return { mesh: root, rig: makeMinimalRigWrapper(kind, root), animator };
 }
 
 function tryBuildGlbHumanoid(isScientist: boolean, shirtColor: number): { mesh: THREE.Group; animator?: ModelAnimator } | null {
