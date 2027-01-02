@@ -1,6 +1,5 @@
 {
-  "name": "RUST MOBILE WEB",
-  "description": "Полноценный 3D-симулятор выживания с процедурным островом, строительством, рейдами, крафтом и мобильным управлением прямо в браузере.",
-  "requestFramePermissions": [],
-  "majorCapabilities": []
+  "name": "VOXELFORGE Engine",
+  "description": "3D voxel game engine with Teardown-style structural destruction physics, hierarchical bone rigging, keyframe animation, and built-in model/animation editor.",
+  "requestFramePermissions": []
 }
