@@ -5,6 +5,7 @@ import { createSharedVoxelMaterials, SharedVoxelMaterials } from '../voxel/meshe
 import { PAL, sharedPalette, VoxelPalette } from '../voxel/palette';
 import { VoxelPhysicsSystem } from '../voxel/physics';
 import { VoxelRigInstance } from '../voxel/rig';
+import { clearSavedAssets, loadAssetsFromStorage, saveAssetsToStorage } from '../voxel/storage';
 import {
   AppMode,
   EditorPaintTool,
@@ -26,6 +27,13 @@ interface RocketEntity {
   vel: THREE.Vector3;
   life: number;
   smokeTimer: number;
+}
+
+interface BulletEntity {
+  mesh: THREE.Mesh;
+  pos: THREE.Vector3;
+  vel: THREE.Vector3;
+  life: number;
 }
 
 interface C4Entity {
@@ -94,6 +102,7 @@ export class VoxelEngine {
   private world: VoxelWorld;
   private physics: VoxelPhysicsSystem;
   private rockets: RocketEntity[] = [];
+  private bullets: BulletEntity[] = [];
   private c4s: C4Entity[] = [];
   private hoverBox: THREE.LineSegments;
   private worldSoldierRig!: VoxelRigInstance;
@@ -110,8 +119,9 @@ export class VoxelEngine {
   private editorOrbitDist = 4.2;
   private editorTarget = new THREE.Vector3(0, 1.15, 0);
 
-  // Asset library (shared live between Play & Editor!)
+  // Asset library (shared live between Play & Editor, persisted in localStorage!)
   private assets: VoxelAssetDoc[] = createDefaultAssets();
+  private editorSavedAt: number | null = null;
   private editorAssetId = 'soldier_rig';
   private editorTab: EditorTab = 'voxel';
   private editorBoneId = 'head';
@@ -142,6 +152,13 @@ export class VoxelEngine {
   private yaw = 0.08;
   private pitch = 0.05;
   private grounded = true;
+  private hp = 100;
+  private readonly maxHp = 100;
+  private damageFlash = 0;
+  private lastFallDamage = 0;
+  private peakFallSpeed = 0;
+  private isFullscreen = false;
+  private autoFsPending = false;
   private screenShake = 0;
   private fireCooldown = 0;
   private keys = new Set<string>();
@@ -190,6 +207,15 @@ export class VoxelEngine {
     this.mats = createSharedVoxelMaterials();
     this.world = new VoxelWorld(this.palette, this.mats);
     this.physics = new VoxelPhysicsSystem(this.palette, this.mats);
+    this.physics.onImpact = () => {
+      this.audio.playHammer(false);
+    };
+
+    const saved = loadAssetsFromStorage(this.palette);
+    if (saved) {
+      this.assets = saved.assets;
+      this.editorSavedAt = saved.savedAt;
+    }
 
     // Build voxel hover wireframe box
     const edgeGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(WORLD_VOXEL_SIZE + 0.015, WORLD_VOXEL_SIZE + 0.015, WORLD_VOXEL_SIZE + 0.015));
@@ -319,8 +345,14 @@ export class VoxelEngine {
     this.rockets = [];
     for (const c of this.c4s) this.playScene.remove(c.mesh);
     this.c4s = [];
+    for (const b of this.bullets) this.playScene.remove(b.mesh);
+    this.bullets = [];
     this.pendingBarrelBlasts = [];
     this.lastDestroyCount = 0;
+    this.hp = this.maxHp;
+    this.damageFlash = 0;
+    this.lastFallDamage = 0;
+    this.peakFallSpeed = 0;
 
     buildTestSandboxWorld(this.world);
     this.px = 14.0;
@@ -329,6 +361,20 @@ export class VoxelEngine {
     this.vx = this.vy = this.vz = 0;
     this.yaw = -0.18;
     this.pitch = 0.04;
+    this.emitSnap();
+  }
+
+  public async toggleFullscreen(): Promise<void> {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await document.documentElement.requestFullscreen?.();
+      }
+    } catch {
+      // Chrome Android blocks un-gestured fullscreen; next tap retries automatically
+    }
+    this.isFullscreen = Boolean(document.fullscreenElement);
     this.emitSnap();
   }
 
@@ -390,11 +436,18 @@ export class VoxelEngine {
 
   public triggerPrimary(): void {
     this.audio.unlock();
+    if (this.autoFsPending && !document.fullscreenElement) {
+      this.autoFsPending = false;
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    }
     if (this.mode !== 'play' || this.fireCooldown > 0) return;
 
     if (this.tool === 'rpg') {
       this.fireRocket();
       this.fireCooldown = 0.52;
+    } else if (this.tool === 'rifle') {
+      this.fireBullet();
+      this.fireCooldown = 0.11;
     } else if (this.tool === 'c4') {
       this.throwC4();
       this.fireCooldown = 0.35;
@@ -408,6 +461,27 @@ export class VoxelEngine {
       this.inspectVoxel();
       this.fireCooldown = 0.12;
     }
+  }
+
+  private fireBullet(): void {
+    const { origin, dir } = this.getAimRay();
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(0.04, 0.04, 0.28),
+      new THREE.MeshBasicMaterial({ color: '#ffe57f', toneMapped: false })
+    );
+    const spawn = origin.clone().addScaledVector(dir, 0.38);
+    mesh.position.copy(spawn);
+    mesh.lookAt(spawn.clone().add(dir));
+    this.playScene.add(mesh);
+
+    this.bullets.push({
+      mesh,
+      pos: spawn,
+      vel: dir.clone().multiplyScalar(86),
+      life: 1.4,
+    });
+    this.screenShake = Math.min(1, this.screenShake + 0.045);
+    this.audio.playBeep(260 + Math.random() * 90);
   }
 
   public detonateAllC4(): void {
@@ -678,6 +752,7 @@ export class VoxelEngine {
     for (const cl of clusters) {
       this.physics.spawnRigidCluster(cl, s, blastCenter, blastForce);
     }
+    this.physics.wakeNear(blastCenter, radiusMeters * 2.8, blastForce * 0.85);
 
     this.world.rebuildAllDirty();
     this.lastDestroyCount += destroyed;
@@ -809,6 +884,44 @@ export class VoxelEngine {
     if (!this.editorRig) return;
     const idx = this.assets.findIndex((a) => a.id === this.editorAssetId);
     if (idx >= 0) this.assets[idx] = deepCloneDoc(this.editorRig.doc);
+    this.editorSavedAt = saveAssetsToStorage(this.assets, this.palette);
+  }
+
+  public captureFullPose(): void {
+    if (!this.editorRig) return;
+    this.pushUndo();
+    this.editorRig.captureFullPoseAt(this.editorClipId, this.editorTime);
+    this.commitEditorDocToLibrary();
+    this.audio.playBeep(1040);
+    this.emitSnap();
+  }
+
+  public smoothBakeCurrentClip(): void {
+    if (!this.editorRig) return;
+    this.pushUndo();
+    this.editorRig.smoothBakeClip(this.editorClipId, 0.05);
+    this.commitEditorDocToLibrary();
+    this.audio.playBeep(1320);
+    this.emitSnap();
+  }
+
+  public stepEditorFrame(deltaFrames: number): void {
+    const clip = this.editorRig?.getActiveClip();
+    if (!clip) return;
+    this.editorPlaying = false;
+    const next = Math.round((this.editorTime + deltaFrames * 0.05) * 20) / 20;
+    this.editorTime = Math.max(0, Math.min(clip.duration, next));
+    this.editorRig?.applyClipTime(clip.id, this.editorTime);
+    this.emitSnap();
+  }
+
+  public resetAssetsToDefaults(): void {
+    clearSavedAssets();
+    this.assets = createDefaultAssets();
+    this.editorSavedAt = null;
+    this.loadEditorAsset(this.editorAssetId);
+    this.spawnShowcaseRigs();
+    this.emitSnap();
   }
 
   public editorUndo(): void {
@@ -1088,21 +1201,52 @@ export class VoxelEngine {
     this.vx = THREE.MathUtils.lerp(this.vx, moveDir.x * spd, Math.min(1, dt * 14));
     this.vz = THREE.MathUtils.lerp(this.vz, moveDir.z * spd, Math.min(1, dt * 14));
 
+    this.damageFlash = Math.max(0, this.damageFlash - dt * 1.9);
+
     const nx = THREE.MathUtils.clamp(this.px + this.vx * dt, 1.5, this.world.sx * WORLD_VOXEL_SIZE - 1.5);
     const nz = THREE.MathUtils.clamp(this.pz + this.vz * dt, 1.5, this.world.sz * WORLD_VOXEL_SIZE - 1.5);
-    if (!this.world.isSolidAtWorld(nx, this.py + 0.65, this.pz) && !this.world.isSolidAtWorld(nx, this.py + 1.35, this.pz)) {
-      this.px = nx;
-    }
-    if (!this.world.isSolidAtWorld(this.px, this.py + 0.65, nz) && !this.world.isSolidAtWorld(this.px, this.py + 1.35, nz)) {
-      this.pz = nz;
-    }
+    const isBlocked = (wx: number, wz: number): boolean => {
+      if (
+        this.world.isSolidAtWorld(wx, this.py + 0.55, wz) ||
+        this.world.isSolidAtWorld(wx, this.py + 1.3, wz)
+      ) {
+        return true;
+      }
+      // Solid voxel collision against animated Soldier & Wolf rigs!
+      if (
+        this.worldSoldierRig?.isSolidAtWorld(wx, this.py + 0.7, wz, 0.24) ||
+        this.worldSoldierRig?.isSolidAtWorld(wx, this.py + 1.3, wz, 0.24) ||
+        this.worldWolfRig?.isSolidAtWorld(wx, this.py + 0.55, wz, 0.24)
+      ) {
+        return true;
+      }
+      // Solid collision against fallen rigid-body debris chunks!
+      if (this.physics.isPointInsideDebris(wx, this.py + 0.65, wz, 0.26)) {
+        return true;
+      }
+      return false;
+    };
+    if (!isBlocked(nx, this.pz)) this.px = nx;
+    if (!isBlocked(this.px, nz)) this.pz = nz;
 
     this.vy -= 19.5 * dt;
+    if (this.vy < -this.peakFallSpeed) this.peakFallSpeed = -this.vy;
     this.py += this.vy * dt;
     const supportY = this.world.getSupportY(this.px, this.pz, this.py + 0.45);
     if (this.py <= supportY) {
       this.py = supportY;
+      // Real fall damage on hard landings!
+      if (!this.grounded && this.peakFallSpeed > 11.2) {
+        const dmg = Math.min(80, Math.round((this.peakFallSpeed - 10.2) * 5.2));
+        this.hp = Math.max(0, this.hp - dmg);
+        this.lastFallDamage = dmg;
+        this.damageFlash = 0.72;
+        this.screenShake = Math.min(1, this.screenShake + 0.35);
+        this.audio.playHammer(false);
+        this.emitSnap();
+      }
       this.vy = 0;
+      this.peakFallSpeed = 0;
       this.grounded = true;
     } else {
       this.grounded = false;
@@ -1131,13 +1275,29 @@ export class VoxelEngine {
       this.hoverBox.visible = false;
     }
 
-    // 4. Rockets
+    // 4A. Physical Rockets with 5-point SWEPT CROSS VOLUME (radius = 0.20m — CANNOT squeeze through 1-voxel 0.25m slit!)
     for (let i = this.rockets.length - 1; i >= 0; i--) {
       const r = this.rockets[i];
       r.life -= dt;
       const stepDist = r.vel.length() * dt;
       const rDir = r.vel.clone().normalize();
-      const rh = this.world.raycast(r.pos, rDir, stepDist + 0.25);
+      const right = new THREE.Vector3(1, 0, 0);
+      if (Math.abs(rDir.x) > 0.8) right.set(0, 0, 1);
+      right.cross(rDir).normalize();
+      const up = new THREE.Vector3().crossVectors(rDir, right).normalize();
+      const rad = 0.19; // blocks cleanly on 1-voxel slit!
+      const offsets = [
+        new THREE.Vector3(0, 0, 0),
+        right.clone().multiplyScalar(rad),
+        right.clone().multiplyScalar(-rad),
+        up.clone().multiplyScalar(rad),
+        up.clone().multiplyScalar(-rad),
+      ];
+      let rh: VoxelHit | null = null;
+      for (const off of offsets) {
+        const probe = this.world.raycast(r.pos.clone().add(off), rDir, stepDist + 0.22);
+        if (probe && (!rh || probe.distance < rh.distance)) rh = probe;
+      }
       if (rh || r.life <= 0) {
         const hitPt = rh
           ? new THREE.Vector3((rh.wx + 0.5) * WORLD_VOXEL_SIZE, (rh.wy + 0.5) * WORLD_VOXEL_SIZE, (rh.wz + 0.5) * WORLD_VOXEL_SIZE)
@@ -1154,6 +1314,56 @@ export class VoxelEngine {
         r.smokeTimer = 0.025;
         this.physics.spawnSmokePuff(r.pos.clone(), '#dcd6ce', 0.16);
       }
+    }
+
+    // 4B. Fast sub-voxel Rifle Bullets (thin single ray — CAN fly cleanly through a 1-voxel slit!)
+    for (let i = this.bullets.length - 1; i >= 0; i--) {
+      const b = this.bullets[i];
+      b.life -= dt;
+      const stepDist = b.vel.length() * dt;
+      const bDir = b.vel.clone().normalize();
+      const bh = this.world.raycast(b.pos, bDir, stepDist + 0.08);
+      if (bh || b.life <= 0) {
+        if (bh) {
+          const p = this.palette.get(bh.paletteId);
+          const hp = new THREE.Vector3((bh.wx + 0.5) * WORLD_VOXEL_SIZE, (bh.wy + 0.5) * WORLD_VOXEL_SIZE, (bh.wz + 0.5) * WORLD_VOXEL_SIZE);
+          if (p?.material === 'explosive') {
+            this.pendingBarrelBlasts.push({ x: hp.x, y: hp.y, z: hp.z, delay: 0.02 });
+          } else if (p && !p.isStaticAnchor && (p.material === 'glass' || p.material === 'foliage')) {
+            this.world.setVoxel(bh.wx, bh.wy, bh.wz, 0, 0);
+            this.world.rebuildAllDirty();
+            this.lastDestroyCount++;
+            this.audio.playHammer(p.material === 'glass');
+            for (let k = 0; k < 5; k++) {
+              this.physics.spawnVoxelShard(
+                hp,
+                p.hex,
+                new THREE.Vector3((Math.random() - 0.5) * 4, 1 + Math.random() * 2, (Math.random() - 0.5) * 4),
+                0.08
+              );
+            }
+          } else if (p) {
+            this.world.addScorch(bh.wx, bh.wy, bh.wz, 3);
+            this.world.rebuildAllDirty();
+            for (let k = 0; k < 3; k++) {
+              this.physics.spawnVoxelShard(
+                hp.clone().addScaledVector(new THREE.Vector3(bh.nx, bh.ny, bh.nz), 0.16),
+                p.material === 'metal' ? '#ffd166' : p.hex,
+                new THREE.Vector3(bh.nx * 3 + (Math.random() - 0.5) * 3, Math.random() * 2.5, bh.nz * 3 + (Math.random() - 0.5) * 3),
+                0.07,
+                p.material === 'metal'
+              );
+            }
+          }
+        }
+        (b.mesh.material as THREE.Material).dispose();
+        b.mesh.geometry.dispose();
+        this.playScene.remove(b.mesh);
+        this.bullets.splice(i, 1);
+        continue;
+      }
+      b.pos.addScaledVector(b.vel, dt);
+      b.mesh.position.copy(b.pos);
     }
 
     // 5. Sticky C4 blink
@@ -1205,11 +1415,17 @@ export class VoxelEngine {
     const br = this.editorRig?.bones.get(this.editorBoneId) ?? null;
     const track = clip?.tracks.find((t) => t.boneId === this.editorBoneId) ?? null;
     const hasKey = Boolean(track?.keys.some((k) => Math.abs(k.time - this.editorTime) <= 0.04));
+    const totalKeys = clip ? clip.tracks.reduce((sum, tr) => sum + tr.keys.length, 0) : 0;
 
     this.onSnap({
       mode: this.mode,
       tool: this.tool,
       fps: this.fps,
+      hp: this.hp,
+      maxHp: this.maxHp,
+      damageFlash: this.damageFlash,
+      lastFallDamage: this.lastFallDamage,
+      isFullscreen: this.isFullscreen,
       voxelCount: this.world.getVoxelCount(),
       activeChunks: this.world.getActiveChunkCount(),
       debrisCount: this.physics.getDebrisCount(),
@@ -1251,6 +1467,8 @@ export class VoxelEngine {
       editorBonePos: br ? [...br.currentPos] : [0, 0, 0],
       editorHasKeyAtTime: hasKey,
       editorKeyframeTimes: track ? track.keys.map((k) => k.time) : [],
+      editorTotalKeys: totalKeys,
+      editorSavedAt: this.editorSavedAt,
       editorCanUndo: this.undoStack.length > 0,
       editorCanRedo: this.redoStack.length > 0,
       editorVoxelTotal: this.editorRig?.getTotalVoxels() ?? 0,
@@ -1276,12 +1494,28 @@ export class VoxelEngine {
     this.keys.add(e.code);
     if (e.code === 'Space') this.jump();
     if (e.code === 'Digit1') this.setTool('rpg');
-    if (e.code === 'Digit2') this.setTool('c4');
-    if (e.code === 'Digit3') this.setTool('hammer');
-    if (e.code === 'Digit4') this.setTool('build');
-    if (e.code === 'Digit5') this.setTool('inspect');
+    if (e.code === 'Digit2') this.setTool('rifle');
+    if (e.code === 'Digit3') this.setTool('c4');
+    if (e.code === 'Digit4') this.setTool('hammer');
+    if (e.code === 'Digit5') this.setTool('build');
+    if (e.code === 'Digit6') this.setTool('inspect');
     if (e.code === 'KeyE') this.setMode(this.mode === 'play' ? 'editor' : 'play');
     if (e.code === 'KeyR' && this.mode === 'play') this.rebuildWorld();
+  };
+
+  private handleFullscreenChange = (): void => {
+    this.isFullscreen = Boolean(document.fullscreenElement);
+    this.emitSnap();
+  };
+
+  private handleOrientation = (): void => {
+    const isLandscape = window.innerWidth > window.innerHeight;
+    if (isLandscape && !document.fullscreenElement && window.matchMedia?.('(pointer: coarse)').matches) {
+      this.autoFsPending = true;
+      document.documentElement.requestFullscreen?.().catch(() => {
+        // Will trigger smoothly on next user tap!
+      });
+    }
   };
 
   private handleKeyUp = (e: KeyboardEvent): void => {
@@ -1338,6 +1572,8 @@ export class VoxelEngine {
     window.addEventListener('keyup', this.handleKeyUp);
     document.addEventListener('pointerlockchange', this.handlePointerLockChange);
     document.addEventListener('visibilitychange', this.handleVisibility);
+    document.addEventListener('fullscreenchange', this.handleFullscreenChange);
+    window.addEventListener('orientationchange', this.handleOrientation);
     const el = this.renderer.domElement;
     el.addEventListener('mousemove', this.handleMouseMove);
     el.addEventListener('mousedown', this.handleMouseDown);
@@ -1354,6 +1590,8 @@ export class VoxelEngine {
     window.removeEventListener('keyup', this.handleKeyUp);
     document.removeEventListener('pointerlockchange', this.handlePointerLockChange);
     document.removeEventListener('visibilitychange', this.handleVisibility);
+    document.removeEventListener('fullscreenchange', this.handleFullscreenChange);
+    window.removeEventListener('orientationchange', this.handleOrientation);
     const el = this.renderer.domElement;
     el.removeEventListener('mousemove', this.handleMouseMove);
     el.removeEventListener('mousedown', this.handleMouseDown);

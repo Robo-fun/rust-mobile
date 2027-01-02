@@ -19,10 +19,11 @@ export interface PaletteEntry {
   material: VoxelMaterialKind;
   strength: number; // blast resistance (0.25 glass .. 2.2 metal)
   isStaticAnchor?: boolean; // ground plane anchor
+  isAir?: boolean; // explicit air voxel (slot 0)
   noiseAmt?: number; // subtle per-voxel brightness grain (0..0.12)
 }
 
-export type ToolKind = 'rpg' | 'c4' | 'hammer' | 'build' | 'inspect';
+export type ToolKind = 'rpg' | 'rifle' | 'c4' | 'hammer' | 'build' | 'inspect';
 export type AppMode = 'play' | 'editor';
 export type EditorTab = 'voxel' | 'rig';
 export type EditorPaintTool = 'add' | 'erase' | 'paint' | 'pick';
@@ -92,6 +93,11 @@ export interface EngineSnapshot {
   mode: AppMode;
   tool: ToolKind;
   fps: number;
+  hp: number;
+  maxHp: number;
+  damageFlash: number;
+  lastFallDamage: number;
+  isFullscreen: boolean;
   voxelCount: number;
   activeChunks: number;
   debrisCount: number;
@@ -132,6 +138,8 @@ export interface EngineSnapshot {
   editorBonePos: Vec3Tuple;
   editorHasKeyAtTime: boolean;
   editorKeyframeTimes: number[];
+  editorTotalKeys: number;
+  editorSavedAt: number | null;
   editorCanUndo: boolean;
   editorCanRedo: boolean;
   editorVoxelTotal: number;

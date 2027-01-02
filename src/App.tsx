@@ -48,6 +48,7 @@ export default function App() {
           onPrimary={() => engineRef.current?.triggerPrimary()}
           onDetonate={() => engineRef.current?.detonateAllC4()}
           onJump={() => engineRef.current?.jump()}
+          onToggleFullscreen={() => engineRef.current?.toggleFullscreen()}
           onOpenEditor={() => engineRef.current?.setMode('editor')}
           onResetWorld={() => engineRef.current?.rebuildWorld()}
         />
@@ -82,6 +83,10 @@ export default function App() {
           onSetBonePose={(rot, pos) => engineRef.current?.setEditorBonePose(rot, pos)}
           onSetBonePivot={(pivot) => engineRef.current?.setEditorBonePivot(pivot)}
           onAddKey={() => engineRef.current?.addOrUpdateKeyframe()}
+          onCapturePose={() => engineRef.current?.captureFullPose()}
+          onSmoothBake={() => engineRef.current?.smoothBakeCurrentClip()}
+          onStepFrame={(d) => engineRef.current?.stepEditorFrame(d)}
+          onResetModels={() => engineRef.current?.resetAssetsToDefaults()}
           onDeleteKey={() => engineRef.current?.deleteKeyframeAtCurrentTime()}
         />
       )}

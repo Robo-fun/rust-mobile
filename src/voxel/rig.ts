@@ -320,6 +320,122 @@ export class VoxelRigInstance {
     return sum;
   }
 
+  /** Fast exact solid collision test against every non-air voxel of every animated bone */
+  public isSolidAtWorld(wx: number, wy: number, wz: number, padMeters = 0.16): boolean {
+    // Quick root bounding sphere reject
+    const dx = wx - this.root.position.x;
+    const dy = wy - this.root.position.y;
+    const dz = wz - this.root.position.z;
+    if (dx * dx + dz * dz > 3.2 || dy < -0.5 || dy > 3.2) return false;
+
+    const s = this.doc.voxelSize;
+    const pt = new THREE.Vector3(wx, wy, wz);
+    const local = new THREE.Vector3();
+    for (const br of this.boneOrder) {
+      if (br.def.voxels.length === 0) continue;
+      br.pivotGroup.updateMatrixWorld(true);
+      local.copy(pt);
+      br.pivotGroup.worldToLocal(local);
+      const off = br.def.voxelOffset ?? [0, 0, 0];
+      const lx = local.x / s - off[0];
+      const ly = local.y / s - off[1];
+      const lz = local.z / s - off[2];
+      const padV = padMeters / s;
+      for (let i = 0; i < br.def.voxels.length; i++) {
+        const v = br.def.voxels[i];
+        if (v[3] === 0) continue; // skip explicit air voxels
+        if (
+          lx >= v[0] - padV && lx <= v[0] + 1 + padV &&
+          ly >= v[1] - padV && ly <= v[1] + 1 + padV &&
+          lz >= v[2] - padV && lz <= v[2] + 1 + padV
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  /** Save the current rotation & position of ALL bones as one named Control Point at `time` */
+  public captureFullPoseAt(clipId: string, time: number): number {
+    const clip = this.doc.clips.find((c) => c.id === clipId);
+    if (!clip) return 0;
+    const tRounded = Math.round(time * 20) / 20;
+    let added = 0;
+    for (const br of this.boneOrder) {
+      if (br.def.id === 'root') continue;
+      let track = clip.tracks.find((tr) => tr.boneId === br.def.id);
+      if (!track) {
+        track = { boneId: br.def.id, keys: [] };
+        clip.tracks.push(track);
+      }
+      const keyRot: Vec3Tuple = [
+        Math.round(br.currentRot[0] * 10) / 10,
+        Math.round(br.currentRot[1] * 10) / 10,
+        Math.round(br.currentRot[2] * 10) / 10,
+      ];
+      const keyPos: Vec3Tuple = [
+        Math.round(br.currentPos[0] * 100) / 100,
+        Math.round(br.currentPos[1] * 100) / 100,
+        Math.round(br.currentPos[2] * 100) / 100,
+      ];
+      const existing = track.keys.find((k) => Math.abs(k.time - tRounded) <= 0.03);
+      if (existing) {
+        existing.rot = keyRot;
+        existing.pos = keyPos;
+      } else {
+        track.keys.push({ time: tRounded, rot: keyRot, pos: keyPos });
+        track.keys.sort((a, b) => a.time - b.time);
+      }
+      added++;
+    }
+    return added;
+  }
+
+  /**
+   * "DLSS-style" Catmull-Rom cubic spline baker!
+   * Takes sparse user control points (e.g. 5–10 poses) and generates smooth dense keyframes
+   * across every animated bone track so motion looks silky-smooth & editable frame-by-frame.
+   */
+  public smoothBakeClip(clipId: string, stepSec = 0.05): number {
+    const clip = this.doc.clips.find((c) => c.id === clipId);
+    if (!clip || clip.duration <= 0) return 0;
+
+    const frameCount = Math.max(4, Math.min(80, Math.round(clip.duration / stepSec)));
+    let totalKeys = 0;
+
+    for (const track of clip.tracks) {
+      if (track.keys.length < 2) {
+        totalKeys += track.keys.length;
+        continue;
+      }
+      const sorted = [...track.keys].sort((a, b) => a.time - b.time);
+      const baked: BoneKeyframe[] = [];
+      for (let i = 0; i <= frameCount; i++) {
+        const t = Math.min(clip.duration, Math.round(((i / frameCount) * clip.duration) * 100) / 100);
+        const sampled = sampleTrackCatmullRom(sorted, t, clip.loop, clip.duration);
+        baked.push({
+          time: t,
+          rot: [
+            Math.round(sampled.rot[0] * 10) / 10,
+            Math.round(sampled.rot[1] * 10) / 10,
+            Math.round(sampled.rot[2] * 10) / 10,
+          ],
+          pos: [
+            Math.round(sampled.pos[0] * 100) / 100,
+            Math.round(sampled.pos[1] * 100) / 100,
+            Math.round(sampled.pos[2] * 100) / 100,
+          ],
+        });
+      }
+      track.keys = baked;
+      totalKeys += baked.length;
+    }
+
+    this.applyClipTime(clipId, this.animTime);
+    return totalKeys;
+  }
+
   private disposeMeshGroup(g: THREE.Group): void {
     for (let i = g.children.length - 1; i >= 0; i--) {
       const m = g.children[i] as THREE.Mesh;
@@ -342,6 +458,63 @@ export class VoxelRigInstance {
 
 function smoothstep(t: number): number {
   return t * t * (3 - 2 * t);
+}
+
+function catmullRom(p0: number, p1: number, p2: number, p3: number, t: number): number {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return (
+    0.5 *
+    (2 * p1 +
+      (-p0 + p2) * t +
+      (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+      (-p0 + 3 * p1 - 3 * p2 + p3) * t3)
+  );
+}
+
+function sampleTrackCatmullRom(
+  sorted: BoneKeyframe[],
+  time: number,
+  loop: boolean,
+  duration: number
+): { rot: Vec3Tuple; pos: Vec3Tuple } {
+  const n = sorted.length;
+  if (n === 1) {
+    return { rot: [...sorted[0].rot], pos: sorted[0].pos ? [...sorted[0].pos] : [0, 0, 0] };
+  }
+  let idx = 0;
+  for (let i = 0; i < n - 1; i++) {
+    if (time >= sorted[i].time && time <= sorted[i + 1].time) {
+      idx = i;
+      break;
+    }
+    if (time > sorted[n - 1].time) idx = n - 1;
+  }
+  const k1 = sorted[idx];
+  const k2 = sorted[Math.min(n - 1, idx + 1)];
+  const k0 = idx > 0 ? sorted[idx - 1] : loop && n > 2 ? sorted[n - 2] : k1;
+  const k3 = idx + 2 < n ? sorted[idx + 2] : loop && n > 2 ? sorted[1] : k2;
+
+  const span = Math.max(0.0001, k2.time - k1.time || duration);
+  const t = Math.max(0, Math.min(1, (time - k1.time) / span));
+
+  const p0 = k0.pos ?? [0, 0, 0];
+  const p1 = k1.pos ?? [0, 0, 0];
+  const p2 = k2.pos ?? [0, 0, 0];
+  const p3 = k3.pos ?? [0, 0, 0];
+
+  return {
+    rot: [
+      catmullRom(k0.rot[0], k1.rot[0], k2.rot[0], k3.rot[0], t),
+      catmullRom(k0.rot[1], k1.rot[1], k2.rot[1], k3.rot[1], t),
+      catmullRom(k0.rot[2], k1.rot[2], k2.rot[2], k3.rot[2], t),
+    ],
+    pos: [
+      catmullRom(p0[0], p1[0], p2[0], p3[0], t),
+      catmullRom(p0[1], p1[1], p2[1], p3[1], t),
+      catmullRom(p0[2], p1[2], p2[2], p3[2], t),
+    ],
+  };
 }
 
 /** Sample keyframe track with smooth cubic interpolation + quaternion slerp for angles */

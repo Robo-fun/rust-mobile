@@ -2,6 +2,8 @@ import React, { useRef } from 'react';
 import {
   Bone,
   Box,
+  ChevronLeft,
+  ChevronRight,
   Code2,
   Eraser,
   FlipHorizontal,
@@ -12,8 +14,11 @@ import {
   Play,
   Plus,
   Redo2,
+  RotateCcw,
+  Save,
   Trash2,
   Undo2,
+  Wand2,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
@@ -44,6 +49,10 @@ interface EditorOverlayProps {
   onSetBonePose: (rot: Vec3Tuple, pos: Vec3Tuple) => void;
   onSetBonePivot: (pivot: Vec3Tuple) => void;
   onAddKey: () => void;
+  onCapturePose: () => void;
+  onSmoothBake: () => void;
+  onStepFrame: (delta: number) => void;
+  onResetModels: () => void;
   onDeleteKey: () => void;
 }
 
@@ -81,6 +90,10 @@ export const EditorOverlay: React.FC<EditorOverlayProps> = ({
   onSetBonePose,
   onSetBonePivot,
   onAddKey,
+  onCapturePose,
+  onSmoothBake,
+  onStepFrame,
+  onResetModels,
   onDeleteKey,
 }) => {
   const dragRef = useRef<{ x: number; y: number; moved: boolean; id: number } | null>(null);
@@ -214,12 +227,29 @@ export const EditorOverlay: React.FC<EditorOverlayProps> = ({
           </button>
           <button
             type="button"
+            onClick={onResetModels}
+            title="Сбросить модели к исходным"
+            className="rounded-lg border border-white/10 bg-[#1d232d] p-1.5 text-slate-300 hover:text-white"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
             onClick={onOpenJson}
             className="flex items-center gap-1 rounded-lg border border-white/15 bg-[#1d232d] px-2.5 py-1.5 text-[11px] font-bold uppercase text-amber-300 hover:bg-slate-700"
           >
             <Code2 className="h-3.5 w-3.5" />
             JSON
           </button>
+          {snap.editorSavedAt && (
+            <span
+              title="Автосохранено в браузер"
+              className="hidden items-center gap-1 rounded-lg bg-emerald-500/20 px-2 py-1 text-[10px] font-bold text-emerald-300 sm:flex"
+            >
+              <Save className="h-3 w-3" />
+              Сохр.
+            </span>
+          )}
         </div>
       </div>
 
@@ -445,11 +475,11 @@ export const EditorOverlay: React.FC<EditorOverlayProps> = ({
 
       {/* BOTTOM ANIMATION TIMELINE (in Rig tab) */}
       {snap.editorTab === 'rig' && (
-        <div className="pointer-events-auto relative z-10 flex flex-wrap items-center gap-2 border-t border-white/10 bg-[#12161c]/92 px-3 py-2 backdrop-blur-md">
+        <div className="pointer-events-auto relative z-10 flex items-center gap-1.5 overflow-x-auto border-t border-white/10 bg-[#12161c]/92 px-2 py-1.5 backdrop-blur-md">
           <select
             value={snap.editorClipId}
             onChange={(e) => onSelectClip(e.target.value)}
-            className="rounded-lg border border-white/15 bg-[#1d232d] px-2 py-1 text-xs font-bold text-white outline-none"
+            className="shrink-0 rounded-lg border border-white/15 bg-[#1d232d] px-1.5 py-1 text-[10.5px] font-bold text-white outline-none"
           >
             {snap.editorClips.map((c) => (
               <option key={c.id} value={c.id}>
@@ -460,13 +490,29 @@ export const EditorOverlay: React.FC<EditorOverlayProps> = ({
 
           <button
             type="button"
+            onClick={() => onStepFrame(-1)}
+            title="Кадр назад (-0.05s)"
+            className="rounded-lg border border-white/15 bg-[#1d232d] p-1.5 text-slate-200 hover:bg-slate-700"
+          >
+            <ChevronLeft className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
             onClick={onTogglePlay}
             className="flex items-center justify-center rounded-lg bg-cyan-400 p-1.5 text-slate-950 hover:bg-cyan-300"
           >
             {snap.editorPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
           </button>
+          <button
+            type="button"
+            onClick={() => onStepFrame(1)}
+            title="Кадр вперёд (+0.05s)"
+            className="rounded-lg border border-white/15 bg-[#1d232d] p-1.5 text-slate-200 hover:bg-slate-700"
+          >
+            <ChevronRight className="h-4 w-4" />
+          </button>
 
-          <div className="relative flex min-w-[140px] flex-1 items-center gap-2">
+          <div className="relative flex min-w-[110px] flex-1 items-center gap-2">
             <input
               type="range"
               min={0}
@@ -488,7 +534,7 @@ export const EditorOverlay: React.FC<EditorOverlayProps> = ({
             </div>
           </div>
 
-          <span className="mono w-16 text-center text-[11px] font-bold text-slate-200">
+          <span className="mono w-14 text-center text-[10.5px] font-bold text-slate-200">
             {snap.editorTime.toFixed(2)}s
           </span>
 
@@ -506,10 +552,28 @@ export const EditorOverlay: React.FC<EditorOverlayProps> = ({
           <button
             type="button"
             onClick={onAddKey}
-            className="flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-black uppercase text-slate-950"
+            title="Ключ только для выбранной кости"
+            className="flex items-center gap-1 rounded-lg bg-amber-500 px-2 py-1 text-[10px] font-black uppercase text-slate-950"
           >
             <Plus className="h-3.5 w-3.5" />
             Ключ
+          </button>
+          <button
+            type="button"
+            onClick={onCapturePose}
+            title="Сохранить контрольную точку (все кости)"
+            className="flex items-center gap-1 rounded-lg bg-emerald-500 px-2 py-1 text-[10px] font-black uppercase text-slate-950"
+          >
+            + Поза
+          </button>
+          <button
+            type="button"
+            onClick={onSmoothBake}
+            title="Сгладить кривой Catmull-Rom (создаёт плавные кадры между точками)"
+            className="flex items-center gap-1 rounded-lg bg-violet-500 px-2 py-1 text-[10px] font-black uppercase text-white hover:bg-violet-400"
+          >
+            <Wand2 className="h-3.5 w-3.5" />
+            Сгладить ({snap.editorTotalKeys})
           </button>
           <button
             type="button"

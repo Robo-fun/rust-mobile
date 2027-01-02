@@ -99,6 +99,18 @@ export class VoxelPalette {
   private lookup = new Map<string, number>();
 
   constructor() {
+    this.entries[PAL.AIR] = {
+      id: 0,
+      name: 'Воздух',
+      hex: '#000000',
+      r: 0,
+      g: 0,
+      b: 0,
+      material: 'glass',
+      strength: 0,
+      isAir: true,
+      noiseAmt: 0,
+    };
     this.register(PAL.GROUND_CONCRETE, 'Бетон двора', '#b8b2a6', 'concrete', 99, true);
     this.register(PAL.GROUND_GRID, 'Плиты двора', '#a59f92', 'concrete', 99, true);
     this.register(PAL.GROUND_GRASS, 'Трава', '#6b9446', 'foliage', 99, true);
